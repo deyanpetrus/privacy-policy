@@ -143,6 +143,8 @@ def build(feed,archive_path,horizon_hours=24):
             mode=config["modes"].get(str(r.get("route_type","")))
             if mode:
                 line=(r.get("route_short_name") or r.get("route_long_name") or r.get("route_id") or "")[:90]
+                if feed=="rail" and (r.get("route_id")=="de:rvv:20:_100" or re.match(r"^SEV(?:\s|\d|-|$)",line,re.I)):
+                    continue  # verified RVV bus / rail replacement bus, not train
                 if feed=="rail" and re.fullmatch(r"S\d{1,3}[A-Za-z]?",line.strip(),re.I):
                     mode="suburban"
                 routes[r.get("route_id","")]={"line":line,"mode":mode}
@@ -159,7 +161,7 @@ def build(feed,archive_path,horizon_hours=24):
             tid=st.get("trip_id","")
             trip=triples.get(tid)
             sid=st.get("stop_id","")
-            if not trip or sid not in stops:continue
+            if not trip or sid not in stops or st.get("pickup_type")=="1":continue
             secs=parse_secs(st.get("departure_time") or st.get("arrival_time"))
             if secs is None:continue
             r=trip["route"];s=stops[sid]
@@ -217,11 +219,13 @@ def write(feed,stop_rows,departure_rows,stats):
                 if cur.fetchone()[0] is not True:raise RuntimeError("OTHER_DEDICATED_TRANSIT_IMPORT_RUNNING")
                 cur.execute("select pg_database_size(current_database())")
                 before=cur.fetchone()[0]
-                if before>340*1048576:raise RuntimeError("DATABASE_TOO_BIG_FOR_SAFE_FREE_REFRESH")
                 old,loaded,expires=snapshot(cur,kind)
                 if loaded and loaded > datetime.now(loaded.tzinfo)-timedelta(hours=12) and expires and expires>datetime.now(expires.tzinfo)+timedelta(hours=12):
                     print(json.dumps({"status":"fresh_skip","feed":feed,"stops":len(stop_rows),"db_before_mib":round(before/1048576,2)}))
                     return
+                # Guard both actual database size and a conservative raw payload + metadata reserve.
+                reserve_bytes=int((float(stats["payload_mib"])+2.0)*1048576)
+                if before+reserve_bytes>=MAX_DB_BYTES:raise RuntimeError("DATABASE_TOO_BIG_FOR_SAFE_FREE_REFRESH")
                 inactive="b" if old=="a" else "a"
                 stops_table="transit_next."+kind+"_stops_"+inactive
                 departures_table="transit_next."+kind+"_departures_"+inactive

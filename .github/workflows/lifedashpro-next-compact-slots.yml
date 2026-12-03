@@ -5,6 +5,7 @@ on:
     paths:
       - 'lifedashpro/transit/next_compact_slot_refresh.py'
       - '.github/workflows/lifedashpro-next-compact-slots.yml'
+      - 'lifedashpro/transit/next_fix07_health.py'
   schedule:
     - cron: '15 5,17 * * *'
   workflow_dispatch:
@@ -23,7 +24,7 @@ concurrency:
 jobs:
   compact_sources:
     runs-on: ubuntu-latest
-    timeout-minutes: 65
+    timeout-minutes: 100
     env:
       LDP_DEDICATED_TRANSIT_DB_URL: ${{ secrets.LDP_DEDICATED_TRANSIT_DB_URL }}
       PYTHONUNBUFFERED: '1'
@@ -38,7 +39,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python -m py_compile lifedashpro/transit/next_compact_slot_refresh.py
+          python -m py_compile lifedashpro/transit/next_compact_slot_refresh.py lifedashpro/transit/next_fix07_health.py lifedashpro/transit/next_rural_bus_h3_refresh.py lifedashpro/transit/next_de_regional_bus_expansion.py
           python - <<'PY'
           from pathlib import Path
           text=Path("lifedashpro/transit/next_compact_slot_refresh.py").read_text()
@@ -63,20 +64,36 @@ jobs:
           else
             echo "mode=refresh" >> "$GITHUB_OUTPUT"
           fi
-      - name: Verify and (if authorized) import official Sofia schedule
+      - name: Safe database maintenance (push recovery only)
+        if: github.event_name == 'push' && steps.mode.outcome == 'success'
         shell: bash
-        run: |
-          set -euo pipefail
-          python lifedashpro/transit/next_compact_slot_refresh.py \
-            --feed sofia --mode "${{ steps.mode.outputs.mode }}" \
-            --confirm-project-ref gnqtngtuzbxohgwgvmpb
+        run: python lifedashpro/transit/next_fix07_health.py --vacuum --confirm-project-ref gnqtngtuzbxohgwgvmpb
       - name: Verify and (if authorized) import official regional rail subset
+        id: rail
+        if: always() && !cancelled() && steps.mode.outcome == 'success'
         shell: bash
         run: |
           set -euo pipefail
-          python lifedashpro/transit/next_compact_slot_refresh.py \
-            --feed rail --mode "${{ steps.mode.outputs.mode }}" \
-            --confirm-project-ref gnqtngtuzbxohgwgvmpb
+          python lifedashpro/transit/next_compact_slot_refresh.py --feed rail --mode "${{ steps.mode.outputs.mode }}" --confirm-project-ref gnqtngtuzbxohgwgvmpb
+      - name: Verify and (if authorized) import official Sofia schedule
+        id: sofia
+        if: always() && !cancelled() && steps.mode.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python lifedashpro/transit/next_compact_slot_refresh.py --feed sofia --mode "${{ steps.mode.outputs.mode }}" --confirm-project-ref gnqtngtuzbxohgwgvmpb
+      - name: Recover German local bus cache (push only)
+        if: always() && !cancelled() && steps.mode.outcome == 'success' && github.event_name == 'push'
+        shell: bash
+        run: python lifedashpro/transit/next_rural_bus_h3_refresh.py --mode refresh --confirm-project-ref gnqtngtuzbxohgwgvmpb
+      - name: Recover regional bus cache (push only)
+        if: always() && !cancelled() && steps.mode.outcome == 'success' && github.event_name == 'push'
+        shell: bash
+        run: python lifedashpro/transit/next_de_regional_bus_expansion.py --mode refresh --confirm-project-ref gnqtngtuzbxohgwgvmpb
+      - name: Verify freshness after recovery
+        if: always() && !cancelled() && steps.mode.outcome == 'success' && steps.mode.outputs.mode == 'refresh'
+        shell: bash
+        run: python lifedashpro/transit/next_fix07_health.py --confirm-project-ref gnqtngtuzbxohgwgvmpb
       - name: Summary
         if: always()
         shell: bash

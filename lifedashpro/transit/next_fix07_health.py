@@ -1,0 +1,76 @@
+"""Read-only freshness check; optional bounded standard vacuum, dedicated project only."""
+import argparse
+import os
+import sys
+import psycopg
+from dedicated_gtfs_import import verify_target
+
+TARGET="gnqtngtuzbxohgwgvmpb"
+SOURCES=("rail","sofia","bus","de_regional_bus")
+
+def main():
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--vacuum",action="store_true")
+    parser.add_argument("--confirm-project-ref",required=True)
+    args=parser.parse_args()
+    if args.confirm_project_ref!=TARGET:
+        raise SystemExit("WRONG_PROJECT")
+    dsn=os.environ.get("LDP_DEDICATED_TRANSIT_DB_URL","")
+    verify_target(dsn)
+    with psycopg.connect(dsn,connect_timeout=20,sslmode="require",autocommit=True) as db:
+        with db.cursor() as cur:
+            cur.execute("select current_database(),current_user")
+            if cur.fetchone()!=("postgres","postgres"):
+                raise SystemExit("WRONG_DATABASE_ROLE")
+            cur.execute("set lock_timeout='2s'")
+            cur.execute("set statement_timeout='90s'")
+            if args.vacuum:
+                cur.execute("select pg_database_size(current_database())")
+                print("VACUUM_BEFORE_MIB",round(cur.fetchone()[0]/1048576,2))
+                # Normal VACUUM only: no row deletion, table rewrite or active-slot truncation.
+                for table in ("transit_data.shapes","transit_data.stop_times","transit_data.trips"):
+                    try:
+                        cur.execute("vacuum (analyze, truncate false) "+table)
+                        print("VACUUM_ANALYZE_OK",table)
+                    except psycopg.Error as exc:
+                        print("::warning::Maintenance skipped "+table+" ("+str(exc.sqlstate)+")")
+                cur.execute("select pg_database_size(current_database())")
+                print("VACUUM_AFTER_MIB",round(cur.fetchone()[0]/1048576,2))
+                return
+            cur.execute("set default_transaction_read_only=on")
+            cur.execute("select pg_database_size(current_database())")
+            size=cur.fetchone()[0]/1048576
+            print(f"DEDICATED_DB_MIB {size:.2f}")
+            fail=False
+            if size>=390:
+                print("::error::Transit DB exceeds protected refresh cap")
+                fail=True
+            elif size>=365:
+                print("::warning::Transit DB is approaching protected refresh cap")
+            for source in SOURCES:
+                cur.execute("select active_slot,loaded_at,expires_at,stops,departures,extract(epoch from (expires_at-now()))/3600 from transit_next."+source+"_meta where id=1")
+                row=cur.fetchone()
+                if not row or row[5] is None or row[5]<=0 or not row[3] or not row[4]:
+                    print("::error::"+source+" timetable expired or empty")
+                    fail=True
+                else:
+                    hours=float(row[5])
+                    print(f"{source}: {row[3]} stops, {row[4]} events, valid {hours:.1f}h")
+                    if hours<=12:
+                        print("::warning::"+source+" timetable expires within 12 hours")
+            cur.execute("select selected_until-(now() at time zone 'Europe/Berlin')::date from transit_data.feeds where feed_source='de-national' and active")
+            row=cur.fetchone()
+            if not row or row[0] is None or row[0]<0:
+                print("::error::German national timetable expired or missing")
+                fail=True
+            elif row[0]<=2:
+                print("::warning::German national timetable expires within 2 days")
+            if fail:
+                raise SystemExit(1)
+
+if __name__=="__main__":
+    try:
+        main()
+    except psycopg.Error as exc:
+        print("::error::Transit health DB check failed ("+str(exc.sqlstate)+")",file=sys.stderr)
+        raise SystemExit(1)

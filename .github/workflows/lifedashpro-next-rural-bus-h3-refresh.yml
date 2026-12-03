@@ -1,10 +1,5 @@
 name: LifeDashPro NEXT - Germany Rural Bus H3 official GTFS refresh
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'lifedashpro/transit/next_rural_bus_h3_refresh.py'
-      - '.github/workflows/lifedashpro-next-rural-bus-h3-refresh.yml'
   schedule:
     - cron: '41 3 * * *'
   workflow_dispatch:
@@ -85,6 +80,6 @@ jobs:
           echo "- Source: GTFS.de official national NV free GTFS ZIP (CC BY 4.0 / DELFI)." >> "$GITHUB_STEP_SUMMARY"
           echo "- Region: Neustadt a.d. Donau, Bad Goegging, Abensberg, Kelheim, Riedenburg, Altmannstein (13km)." >> "$GITHUB_STEP_SUMMARY"
           echo "- Real scheduled trips only; no simulated lines or KEXI timetables." >> "$GITHUB_STEP_SUMMARY"
-          echo "- Bound by measured validity, coverage, 12MiB JSON budget, 325/370MiB DB caps." >> "$GITHUB_STEP_SUMMARY"
+          echo "- Bound by measured validity, coverage, 12MiB JSON budget, 370/390MiB DB caps and raw payload reserve." >> "$GITHUB_STEP_SUMMARY"
           echo "- Atomic A/B slot flip; old cache remains if download, validation or SQL fails." >> "$GITHUB_STEP_SUMMARY"
           echo "- Original Android project, main Supabase, and transit_data remain untouched." >> "$GITHUB_STEP_SUMMARY"

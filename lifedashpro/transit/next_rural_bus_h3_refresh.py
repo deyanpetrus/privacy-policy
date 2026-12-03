@@ -39,8 +39,8 @@ MAX_SERVED_STOPS=3000
 MAX_ACTIVE_TRIPS=1_500_000
 MAX_EVENTS=140_000
 MAX_PAYLOAD_BYTES=12*1048576
-PRE_DB_CAP=325*1048576
-POST_DB_CAP=370*1048576
+PRE_DB_CAP=370*1048576
+POST_DB_CAP=390*1048576
 MIN_STOPS=15
 MIN_EVENTS=40
 
@@ -214,7 +214,8 @@ def import_data(stops,departures,stats):
                 if cur.fetchone()[0] is not True:fail("ANOTHER_TRANSIT_IMPORT_RUNNING")
                 cur.execute("select pg_database_size(current_database())")
                 before=cur.fetchone()[0]
-                if before>=PRE_DB_CAP:fail("DEDICATED_DB_OVER_SAFE_CAP")
+                reserve_bytes=int((float(stats["payload_mib"])+2.0)*1048576)
+                if before>=PRE_DB_CAP or before+reserve_bytes>=POST_DB_CAP:fail("DEDICATED_DB_OVER_SAFE_CAP")
                 cur.execute("select active_slot,loaded_at,expires_at from transit_next.bus_meta where id=1 for update")
                 meta=cur.fetchone()
                 if not meta or meta[0] not in ("a","b"):fail("BUS_META_INVALID")

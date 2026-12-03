@@ -1,10 +1,5 @@
 name: LifeDashPro NEXT - Germany regional GTFS bus pilot (Bremen and Pfaffenhofen)
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'lifedashpro/transit/next_de_regional_bus_expansion.py'
-      - '.github/workflows/lifedashpro-next-de-regional-bus-expansion.yml'
   schedule:
     - cron: '23 4 * * *'
   workflow_dispatch:
@@ -46,7 +41,7 @@ jobs:
                            'Pfaffenhofen an der Ilm','Pfaffenhofen an der Zaber',
                            'de_regional_bus_stops_','de_regional_bus_departures_',
                            'DE_REGIONAL_PILOT_COMMITTED','DE_REGIONAL_PILOT_SOURCE_VERIFIED',
-                           'PRE_DB_CAP=310*1048576','POST_DB_CAP=340*1048576',
+                           'PRE_DB_CAP=370*1048576','POST_DB_CAP=390*1048576',
                            'pg_try_advisory_xact_lock(820617,20261017)'):
             assert required in s,required
           for forbidden in ('transit_data.', 'djbxhyhqefylyqqlifan',

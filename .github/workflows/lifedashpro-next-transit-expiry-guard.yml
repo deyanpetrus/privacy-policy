@@ -1,0 +1,21 @@
+name: LifeDashPro NEXT - Transit timetable expiry guard
+on:
+  schedule:
+    - cron: '37 */4 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  freshness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      LDP_DEDICATED_TRANSIT_DB_URL: ${{ secrets.LDP_DEDICATED_TRANSIT_DB_URL }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --disable-pip-version-check 'psycopg[binary]==3.2.10'
+      - name: Read-only expiry and capacity check
+        run: python lifedashpro/transit/next_fix07_health.py --confirm-project-ref gnqtngtuzbxohgwgvmpb
