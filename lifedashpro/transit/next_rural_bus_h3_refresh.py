@@ -32,7 +32,7 @@ CENTERS={
 RADIUS_KM=13
 # Additional city coverage, independent of the original rural bounding box.
 CITY_CENTERS={"Regensburg":(49.0134,12.1016,6),"Scharmassing":(48.95,12.15,5)}
-ZIP_CAP=330*1048576
+ZIP_CAP=400*1048576  # temporary runner download only; DB/payload caps unchanged
 EXPANDED_CAP=7_500*1048576
 MAX_INITIAL_STOPS=6500
 MAX_SERVED_STOPS=3000
