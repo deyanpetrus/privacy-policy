@@ -27,7 +27,7 @@ CENTERS={
 }
 # Only a local spatial subset; no nationwide stop/trip rows in Supabase.
 RADIUS_KM=8
-ZIP_CAP=330*1048576
+ZIP_CAP=400*1048576  # temporary runner download only; DB/payload caps unchanged
 EXPANDED_CAP=7_500*1048576
 MAX_INITIAL_STOPS=4200
 MAX_SERVED_STOPS=2500
