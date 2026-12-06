@@ -7,7 +7,8 @@ on:
       - '.github/workflows/lifedashpro-next-compact-slots.yml'
       - 'lifedashpro/transit/next_fix07_health.py'
   schedule:
-    - cron: '15 5,17 * * *'
+    # Check every six hours; the importer skips sources that are still fresh.
+    - cron: '15 5,11,17,23 * * *'
   workflow_dispatch:
     inputs:
       mode:
