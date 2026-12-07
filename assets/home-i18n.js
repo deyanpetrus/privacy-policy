@@ -166,11 +166,120 @@
   };
   for(const language of Object.keys(featuredTranslations)) Object.assign(messages[language],featuredTranslations[language]);
 
+  const studioCopy={
+  "en": {
+    "new.skip": "Skip to content",
+    "new.studio": "Independent app studio",
+    "new.hero1": "Make room for",
+    "new.hero2": "everyday life.",
+    "new.lead": "Plan the day, take the next trip, or put on your favorite station. Find the Android and web apps built for it.",
+    "new.available": "Available now",
+    "new.studioTitle": "More from the studio",
+    "new.studioLead": "Explore product previews and apps that are still in development.",
+    "new.privacy": "Privacy Policy",
+    "new.terms": "Terms of Use",
+    "new.delete": "Delete Account"
+  },
+  "mk": {
+    "new.skip": "Прескокни до содржината",
+    "new.studio": "Независно студио за апликации",
+    "new.hero1": "Направи место за",
+    "new.hero2": "секојдневието.",
+    "new.lead": "Планирај го денот, подготви го следното патување или пушти ја омилената станица. Откриј ги нашите апликации за Android и веб.",
+    "new.available": "Достапни сега",
+    "new.studioTitle": "Уште од студиото",
+    "new.studioLead": "Разгледај ги проектите и апликациите што се во развој.",
+    "new.privacy": "Политика за приватност",
+    "new.terms": "Услови за користење",
+    "new.delete": "Избриши сметка"
+  },
+  "de": {
+    "new.skip": "Zum Inhalt springen",
+    "new.studio": "Unabhängiges App-Studio",
+    "new.hero1": "Mehr Platz für",
+    "new.hero2": "den Alltag.",
+    "new.lead": "Plane deinen Tag, bereite deine nächste Reise vor oder hör deinen Lieblingssender. Entdecke unsere Apps für Android und Web.",
+    "new.available": "Jetzt verfügbar",
+    "new.studioTitle": "Mehr aus dem Studio",
+    "new.studioLead": "Entdecke Produktvorschauen und Apps, die noch in Entwicklung sind.",
+    "new.privacy": "Datenschutzerklärung",
+    "new.terms": "Nutzungsbedingungen",
+    "new.delete": "Konto löschen"
+  },
+  "sr": {
+    "new.skip": "Pređi na sadržaj",
+    "new.studio": "Nezavisni studio za aplikacije",
+    "new.hero1": "Napravi mesta za",
+    "new.hero2": "svakodnevicu.",
+    "new.lead": "Isplaniraj dan, spremi se za sledeće putovanje ili pusti omiljenu stanicu. Otkrij naše aplikacije za Android i veb.",
+    "new.available": "Dostupno sada",
+    "new.studioTitle": "Još iz studija",
+    "new.studioLead": "Pogledaj najave i aplikacije koje su još u razvoju.",
+    "new.privacy": "Politika privatnosti",
+    "new.terms": "Uslovi korišćenja",
+    "new.delete": "Izbriši nalog"
+  },
+  "hr": {
+    "new.skip": "Prijeđi na sadržaj",
+    "new.studio": "Neovisni studio za aplikacije",
+    "new.hero1": "Napravi mjesta za",
+    "new.hero2": "svakodnevicu.",
+    "new.lead": "Isplaniraj dan, pripremi sljedeće putovanje ili pusti omiljenu postaju. Otkrij naše aplikacije za Android i web.",
+    "new.available": "Dostupno sada",
+    "new.studioTitle": "Još iz studija",
+    "new.studioLead": "Pogledaj najave i aplikacije koje su još u razvoju.",
+    "new.privacy": "Pravila privatnosti",
+    "new.terms": "Uvjeti korištenja",
+    "new.delete": "Izbriši račun"
+  },
+  "bs": {
+    "new.skip": "Pređi na sadržaj",
+    "new.studio": "Nezavisni studio za aplikacije",
+    "new.hero1": "Napravi mjesta za",
+    "new.hero2": "svakodnevicu.",
+    "new.lead": "Isplaniraj dan, pripremi sljedeće putovanje ili pusti omiljenu stanicu. Otkrij naše aplikacije za Android i web.",
+    "new.available": "Dostupno sada",
+    "new.studioTitle": "Još iz studija",
+    "new.studioLead": "Pogledaj najave i aplikacije koje su još u razvoju.",
+    "new.privacy": "Politika privatnosti",
+    "new.terms": "Uslovi korištenja",
+    "new.delete": "Izbriši račun"
+  },
+  "bg": {
+    "new.skip": "Към съдържанието",
+    "new.studio": "Независимо студио за приложения",
+    "new.hero1": "Направи място за",
+    "new.hero2": "ежедневието.",
+    "new.lead": "Планирай деня, подготви следващото пътуване или пусни любимата си станция. Открий нашите приложения за Android и уеб.",
+    "new.available": "Налични сега",
+    "new.studioTitle": "Още от студиото",
+    "new.studioLead": "Разгледай проектите и приложенията, които още се разработват.",
+    "new.privacy": "Политика за поверителност",
+    "new.terms": "Условия за ползване",
+    "new.delete": "Изтриване на акаунт"
+  },
+  "sq": {
+    "new.skip": "Kalo te përmbajtja",
+    "new.studio": "Studio e pavarur aplikacionesh",
+    "new.hero1": "Bëj vend për",
+    "new.hero2": "jetën e përditshme.",
+    "new.lead": "Planifiko ditën, përgatit udhëtimin e radhës ose dëgjo stacionin tënd të preferuar. Zbulo aplikacionet tona për Android dhe web.",
+    "new.available": "Të disponueshme tani",
+    "new.studioTitle": "Më shumë nga studioja",
+    "new.studioLead": "Shiko projektet dhe aplikacionet që janë ende në zhvillim.",
+    "new.privacy": "Politika e privatësisë",
+    "new.terms": "Kushtet e përdorimit",
+    "new.delete": "Fshi llogarinë"
+  }
+};
+  for(const [language,copy] of Object.entries(studioCopy)) Object.assign(messages[language],copy);
+
   const fallback=messages.en;
   const supported=Object.keys(messages);
   const select=document.querySelector('#languageSelect');
   const initial=(()=>{
-    const saved=localStorage.getItem('monsi_home_lang');
+    let saved=null;
+    try{saved=localStorage.getItem('monsi_home_lang')}catch{}
     if(saved&&supported.includes(saved)) return saved;
     const browser=(navigator.language||'en').toLowerCase().split('-')[0];
     return supported.includes(browser)?browser:'en';
@@ -187,8 +296,8 @@
     document.title=dict['meta.title']||fallback['meta.title'];
     const meta=document.querySelector('meta[name="description"]');
     if(meta) meta.setAttribute('content',dict['meta.desc']||fallback['meta.desc']);
-    if(select) select.value=lang;
-    localStorage.setItem('monsi_home_lang',lang);
+    if(select){select.value=lang;select.setAttribute('aria-label',dict['lang.label']||fallback['lang.label']);}
+    try{localStorage.setItem('monsi_home_lang',lang)}catch{}
   }
 
   if(select) select.addEventListener('change',e=>apply(e.target.value));
