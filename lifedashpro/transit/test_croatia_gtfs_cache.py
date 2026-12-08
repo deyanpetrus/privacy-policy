@@ -17,6 +17,11 @@ class CacheTest(unittest.TestCase):
   with tempfile.TemporaryDirectory() as d:
    p=Path(d)/'data.zip';self.sample(p,'s,20261201,20301231,0,0,0,0,0,0,0\n')
    with self.assertRaises(ValueError):build('zet',p,Path(d)/'out',dt.date(2026,12,8))
+ def test_zet_date_cutoff(self):
+  with tempfile.TemporaryDirectory() as d:
+   p=Path(d)/'data.zip';self.sample(p,'s,20261201,20271231,1,1,1,1,1,1,1\n')
+   m=build('zet',p,Path(d)/'out',dt.date(2026,12,8))
+   self.assertEqual(m['validFrom'],'20261213');self.assertFalse(m['realtime'])
  def test_valid_new_rail(self):
   with tempfile.TemporaryDirectory() as d:
    p=Path(d)/'data.zip';self.sample(p,'s,20251214,20271231,1,1,1,1,1,1,1\n')
