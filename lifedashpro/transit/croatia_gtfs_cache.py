@@ -33,7 +33,7 @@ def bucket(v):
  return format(n%256,'02x')
 def build(source,zip_path,out,asof=None):
  asof=asof or dt.datetime.now(ZoneInfo('Europe/Zagreb')).date()
- lower=date(START) if source=='hzpp' else asof-dt.timedelta(days=1)
+ lower=date(START) if source=='hzpp' else max(date(START),asof-dt.timedelta(days=1))
  upper=date(END) if source=='hzpp' else asof+dt.timedelta(days=90)
  if lower>upper or (source=='hzpp' and asof>upper):raise ValueError('Requested timetable period expired')
  checkday=max(lower,asof)+dt.timedelta(days=7)
