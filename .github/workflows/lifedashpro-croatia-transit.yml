@@ -1,0 +1,110 @@
+name: LifeDashPro Croatia GTFS cache (HŽPP + ZET)
+on:
+  schedule:
+    - cron: '20 4 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'lifedashpro/transit/croatia_gtfs_cache.py'
+      - 'lifedashpro/transit/test_croatia_gtfs_cache.py'
+      - '.github/workflows/lifedashpro-croatia-transit.yml'
+permissions:
+  contents: write
+concurrency:
+  group: lifedashpro-croatia-gtfs-cache
+  cancel-in-progress: false
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Validate cache logic
+        run: |
+          cd lifedashpro/transit
+          python -m unittest -v test_croatia_gtfs_cache.py
+      - name: Download independently and build only valid feeds
+        id: build
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/croatia-input" "$RUNNER_TEMP/croatia-output"
+          echo "## Croatia scheduled feeds" >> "$GITHUB_STEP_SUMMARY"
+          failed=0
+          for provider in hzpp zet; do
+            case "$provider" in
+              hzpp) url=https://www.hzpp.hr/GTFS_files.zip ;;
+              zet) url=https://www.zet.hr/gtfs-scheduled/latest ;;
+            esac
+            zip="$RUNNER_TEMP/croatia-input/$provider.zip"
+            if curl --fail --location --silent --show-error --retry 2 --connect-timeout 30 --max-time 300 "$url" -o "$zip" &&
+               python lifedashpro/transit/croatia_gtfs_cache.py "$provider" "$zip" "$RUNNER_TEMP/croatia-output/$provider"; then
+              echo "- $provider: validated SCHEDULED cache" >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "::warning::$provider: feed missing or not valid; last verified cache retained"
+              echo "- $provider: rejected; not published" >> "$GITHUB_STEP_SUMMARY"
+              failed=1
+            fi
+          done
+          echo "failed=$failed" >> "$GITHUB_OUTPUT"
+      - name: Publish only validated data on isolated cache branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          output="$RUNNER_TEMP/croatia-output"
+          if ! compgen -G "$output/*/manifest.json" >/dev/null; then
+            echo "No verified feeds; no Git writes"
+            exit 0
+          fi
+          branch=croatia-transit-cache
+          cache="$RUNNER_TEMP/croatia-cache-worktree"
+          if git ls-remote --exit-code origin "refs/heads/$branch" >/dev/null; then
+            git fetch --no-tags origin "refs/heads/$branch"
+            git worktree add --detach "$cache" FETCH_HEAD
+          else
+            git worktree add --detach "$cache" HEAD
+            git -C "$cache" switch --orphan "$branch"
+          fi
+          for provider in hzpp zet; do
+            [ -f "$output/$provider/manifest.json" ] || continue
+            if [ -f "$cache/$provider/manifest.json" ] && python - "$cache/$provider/manifest.json" "$output/$provider/manifest.json" <<'PY'
+          import json,sys,datetime as dt
+          a,b=[json.load(open(p)) for p in sys.argv[1:]]
+          today=dt.date.today()
+          valid=(dt.datetime.strptime(a['validTo'],'%Y%m%d').date()-today).days>7
+          sys.exit(0 if a['sourceSha256']==b['sourceSha256'] and valid else 1)
+          PY
+            then
+              echo "$provider: source unchanged, cache still valid"
+              continue
+            fi
+            # Keep current and previous snapshots; never change main project files.
+            old=""
+            if [ -f "$cache/$provider/manifest.json" ]; then
+              old=$(python -c 'import json,sys; print(json.load(open(sys.argv[1])).get("dataVersion",""))' "$cache/$provider/manifest.json")
+            fi
+            version=$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["dataVersion"])' "$output/$provider/manifest.json")
+            [[ "$version" =~ ^[a-f0-9]{20}-[0-9]{8}$ ]]
+            mkdir -p "$cache/$provider/snapshots"
+            snapshot="$cache/$provider/snapshots/$version"
+            if [ ! -e "$snapshot" ]; then mv "$output/$provider" "$snapshot"; fi
+            cp "$snapshot/manifest.json" "$cache/$provider/manifest.json"
+            for folder in "$cache/$provider/snapshots/"*; do
+              [ -d "$folder" ] || continue
+              tag="${folder##*/}"
+              if [ "$tag" != "$version" ] && [ "$tag" != "$old" ]; then rm -rf "$folder"; fi
+            done
+          done
+          git -C "$cache" add --all
+          if git -C "$cache" diff --cached --quiet; then exit 0; fi
+          git -C "$cache" -c user.name='LifeDashPro Transit Bot' -c user.email='actions@users.noreply.github.com' commit -m 'Refresh validated Croatia GTFS cache'
+          git -C "$cache" push origin "HEAD:refs/heads/$branch"
+      - name: Report rejected sources
+        if: steps.build.outputs.failed == '1'
+        run: |
+          echo "::error::At least one Croatia feed did not pass validation; no stale data was published."
+          exit 1
