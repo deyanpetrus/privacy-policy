@@ -14,13 +14,14 @@ from urllib.error import HTTPError,URLError
 from urllib.parse import urlencode
 
 BASE="https://api.mobilitydatabase.org/v1"
-COUNTRIES=("DE","AT","CH","HR","RS","MK","BG","BA","AL","ME","SI","CZ","HU","IT","FR","PL","SE","NO","NL")
+COUNTRIES=("DE","AT","CH","HR","RS","MK","BG","BA","AL","ME","SI","CZ","HU","IT","FR","PL","SE","NO","NL",
+           "GR","RO","SK","BE","DK","FI","ES","PT","LU","IE","EE","LV","LT")
 GBFS_COUNTRIES=("DE","AT","CH","HR","SI")
 ENDPOINTS=(("gtfs","gtfs_feeds",100,5),
            ("gtfs_rt","gtfs_rt_feeds",100,3),
            ("gbfs","gbfs_feeds",100,2))
 MAX_RECORDS=6500
-DB_GUARD_BYTES=340*1048576
+DB_GUARD_BYTES=375*1048576
 OUT=Path(os.environ.get("RUNNER_TEMP","/tmp"))/"lifedashpro-mobility-api"
 SECRET="MOBILITY_DATABASE_REFRESH_TOKEN"
 
@@ -96,7 +97,29 @@ def normalize(feed,country,kind):
             safe_date(latest.get("service_date_range_start")),
             safe_date(latest.get("service_date_range_end")),
             safe_ts(latest.get("downloaded_at")),
-            number(latest.get("zipped_folder_size_mb")))
+            number(latest.get("zipped_folder_size_mb")),
+            *rt_extras(feed,source,latest,kind))
+
+def coord(x,lo,hi):
+    try:
+        v=float(x)
+        return round(v,5) if lo<=v<=hi else None
+    except (TypeError,ValueError):return None
+
+def rt_extras(feed,source,latest,kind):
+    """FIX49: keyless GTFS-RT producer URL + entity types, static-feed bbox. URLs only, never payloads."""
+    url=None
+    if kind=="gtfs_rt":
+        u=clean(source.get("producer_url"),400)
+        if u.startswith(("https://","http://")) and " " not in u:url=u
+    ents=[clean(e,8) for e in (feed.get("entity_types") or []) if isinstance(e,str)][:6] if kind=="gtfs_rt" else []
+    refs=[clean(r,110) for r in (feed.get("feed_references") or []) if isinstance(r,str)][:12] if kind=="gtfs_rt" else []
+    bb=latest.get("bounding_box") if isinstance(latest.get("bounding_box"),dict) else {}
+    if not bb and isinstance(feed.get("bounding_box"),dict):bb=feed["bounding_box"]
+    box=(coord(bb.get("minimum_latitude"),-90,90),coord(bb.get("maximum_latitude"),-90,90),
+         coord(bb.get("minimum_longitude"),-180,180),coord(bb.get("maximum_longitude"),-180,180))
+    if None in box:box=(None,None,None,None)
+    return (url,ents or None,refs or None)+box
 
 def collect(token):
     records={}
@@ -149,8 +172,9 @@ def save(rows,scans):
                    insert into transit_next.mobility_api_feeds (
                      feed_id,country_code,feed_kind,provider,feed_name,catalog_status,
                      official,municipality,subdivision,license_id,auth_type,latest_dataset_id,
-                     service_start,service_end,downloaded_at,zipped_mb)
-                   values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                     service_start,service_end,downloaded_at,zipped_mb,
+                     producer_url,entity_types,feed_refs,min_lat,max_lat,min_lon,max_lon)
+                   values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
                    on conflict (feed_id,country_code) do update set
                      feed_kind=excluded.feed_kind,provider=excluded.provider,
                      feed_name=excluded.feed_name,catalog_status=excluded.catalog_status,
@@ -159,6 +183,13 @@ def save(rows,scans):
                      auth_type=excluded.auth_type,latest_dataset_id=excluded.latest_dataset_id,
                      service_start=excluded.service_start,service_end=excluded.service_end,
                      downloaded_at=excluded.downloaded_at,zipped_mb=excluded.zipped_mb,
+                     producer_url=coalesce(excluded.producer_url,transit_next.mobility_api_feeds.producer_url),
+                     entity_types=coalesce(excluded.entity_types,transit_next.mobility_api_feeds.entity_types),
+                     feed_refs=coalesce(excluded.feed_refs,transit_next.mobility_api_feeds.feed_refs),
+                     min_lat=coalesce(excluded.min_lat,transit_next.mobility_api_feeds.min_lat),
+                     max_lat=coalesce(excluded.max_lat,transit_next.mobility_api_feeds.max_lat),
+                     min_lon=coalesce(excluded.min_lon,transit_next.mobility_api_feeds.min_lon),
+                     max_lon=coalesce(excluded.max_lon,transit_next.mobility_api_feeds.max_lon),
                      last_seen_at=now()
                 """,list(rows.values()))
                 cur.executemany("""
@@ -186,7 +217,7 @@ def main():
     rows,summaries=collect(access)
     OUT.mkdir(parents=True,exist_ok=True)
     stats=Counter((x[2] for x in rows.values()))
-    content={"checked_at":datetime.now(timezone.utc).isoformat(),"coverage":"curated 19 countries (subset of Europe)",
+    content={"checked_at":datetime.now(timezone.utc).isoformat(),"coverage":"curated "+str(len(COUNTRIES))+" European countries",
         "run_mode":"discovery_metadata_only","indexed":len(rows),"by_kind":dict(stats),
         "countries":[{"country":c,"kind":k,"count":n,"state":state} for c,k,n,state in summaries]}
     (OUT/"summary.json").write_text(json.dumps(content,indent=2)+"\n")

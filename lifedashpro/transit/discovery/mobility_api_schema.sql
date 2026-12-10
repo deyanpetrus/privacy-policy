@@ -81,3 +81,14 @@ grant execute on function public.transit_mobility_api_country_summary() to servi
 
 comment on table transit_next.mobility_api_feeds is 'Mobility Database API discovery metadata only, NOT a timetable cache or production transit feed.';
 comment on table transit_next.mobility_api_country_checks is 'Last successful, bounded Mobility Database API country scan; never signifies validated trip schedules.';
+
+-- FIX49 (2026-12-10): keyless GTFS-RT producer URLs + entity types + static bbox (URLs only, no payloads).
+alter table transit_next.mobility_api_feeds
+  add column if not exists producer_url text,
+  add column if not exists entity_types text[],
+  add column if not exists feed_refs text[],
+  add column if not exists min_lat numeric(9,5),
+  add column if not exists max_lat numeric(9,5),
+  add column if not exists min_lon numeric(9,5),
+  add column if not exists max_lon numeric(9,5);
+-- RPC public.transit_next_rt_vehicle_feeds_near_v1(lat,lon,limit): service_role only.

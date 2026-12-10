@@ -38,7 +38,7 @@ jobs:
           s=Path('lifedashpro/transit/discovery/mobility_database_sync.py').read_text()
           for token in ('MOBILITY_DATABASE_REFRESH_TOKEN','verify_target(dsn)',
                         'transit_next.mobility_api_feeds','transit_next.mobility_api_country_checks',
-                        'DB_GUARD_BYTES=340*1048576','MAX_RECORDS=6500','MOBILITY_DISCOVERY_SUPABASE_SUCCESS'):
+                        'DB_GUARD_BYTES=375*1048576','MAX_RECORDS=6500','MOBILITY_DISCOVERY_SUPABASE_SUCCESS'):
               assert token in s,token
           for forbidden in ('truncate table','delete from transit_data','insert into transit_data',
                             'transit_next.sofia_departures','transit_next.rail_departures',
