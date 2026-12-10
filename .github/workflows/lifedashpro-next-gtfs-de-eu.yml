@@ -1,0 +1,71 @@
+name: LifeDashPro NEXT - DE 2-day + EU rail GTFS (moved from PC)
+on:
+  schedule:
+    - cron: '40 1 * * *'     # DE daily
+    - cron: '5 3 1-31/2 * *' # EU every 2nd day
+  workflow_dispatch:
+    inputs:
+      job:
+        description: Which import to run
+        type: choice
+        required: true
+        default: de
+        options: [de, eu, both]
+permissions:
+  contents: read
+concurrency:
+  group: lifedashpro-dedicated-transit-import
+  cancel-in-progress: false
+env:
+  LDP_DEDICATED_TRANSIT_DB_URL: ${{ secrets.LDP_DEDICATED_TRANSIT_DB_URL }}
+  PYTHONUNBUFFERED: '1'
+  SCRIPTS: lifedashpro/transit/next_scheduled
+jobs:
+  de:
+    if: github.event.schedule == '40 1 * * *' || inputs.job == 'de' || inputs.job == 'both'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: {python-version: '3.12'}
+      - run: python -m pip install --disable-pip-version-check 'psycopg[binary]==3.2.10'
+      - name: Target guard (project ref only, URL never printed)
+        run: |
+          [[ -n "$LDP_DEDICATED_TRANSIT_DB_URL" && "$LDP_DEDICATED_TRANSIT_DB_URL" == *gnqtngtuzbxohgwgvmpb* ]] || { echo "::error::Wrong or missing transit DB secret"; exit 1; }
+      - name: Download gtfs.de nv_free
+        run: |
+          curl -L --fail --retry 3 -o "$RUNNER_TEMP/nv_free.zip" https://download.gtfs.de/germany/nv_free/latest.zip
+          python -c "import zipfile,sys;sys.exit(1 if zipfile.ZipFile(sys.argv[1]).testzip() else 0)" "$RUNNER_TEMP/nv_free.zip"
+      - name: Extract + import (7 cities, fallback 4)
+        shell: bash
+        run: |
+          set -uo pipefail
+          SRC="https://download.gtfs.de/germany/nv_free/latest.zip"
+          run() {
+            rm -rf "$RUNNER_TEMP/subset"
+            python "$SCRIPTS/germany_gtfs_selective_extract.py" --zip "$RUNNER_TEMP/nv_free.zip" --out-dir "$RUNNER_TEMP/subset" --radius-km 6 --service-days 2 --city-ids "$1" &&
+            python "$SCRIPTS/germany_gtfs_transit_project_import.py" --dir "$RUNNER_TEMP/subset" --db-url-env LDP_DEDICATED_TRANSIT_DB_URL --max-db-mb 380 --truncate-first --source-url "$SRC"
+          }
+          if run regensburg,munich,nuremberg,nittendorf,bremen,hamburg,hannover; then echo "### DE: 7 cities imported" >> "$GITHUB_STEP_SUMMARY"; exit 0; fi
+          echo "::warning::7-city list did not pass the guard; falling back to 4 base cities"
+          run regensburg,munich,nuremberg,nittendorf && echo "### DE: 4 base cities imported" >> "$GITHUB_STEP_SUMMARY"
+  eu:
+    # runs after DE on manual 'both'; always() lets it run when DE was skipped or failed
+    needs: [de]
+    if: always() && (github.event.schedule == '5 3 1-31/2 * *' || inputs.job == 'eu' || inputs.job == 'both')
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: {python-version: '3.12'}
+      - run: python -m pip install --disable-pip-version-check 'psycopg[binary]==3.2.10'
+      - name: Target guard (project ref only, URL never printed)
+        run: |
+          [[ -n "$LDP_DEDICATED_TRANSIT_DB_URL" && "$LDP_DEDICATED_TRANSIT_DB_URL" == *gnqtngtuzbxohgwgvmpb* ]] || { echo "::error::Wrong or missing transit DB secret"; exit 1; }
+      - name: Import licensed EU feeds (3 days)
+        run: python "$SCRIPTS/eu_gtfs_import.py" --days 3 --max-db-mb 355 --work "$RUNNER_TEMP/eu" --db-url-env LDP_DEDICATED_TRANSIT_DB_URL 2>&1 | tee "$RUNNER_TEMP/eu.log"; exit ${PIPESTATUS[0]}
+        shell: bash
+      - if: always()
+        run: grep -E "DONE|ERROR|Size guard|SUMMARY" "$RUNNER_TEMP/eu.log" >> "$GITHUB_STEP_SUMMARY" || true
