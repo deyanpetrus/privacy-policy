@@ -15,6 +15,8 @@ PROJECT="gnqtngtuzbxohgwgvmpb"
 DB_SECRET="LDP_DEDICATED_TRANSIT_DB_URL"
 CAP_BYTES=24*1024*1024
 MAX_DB_MIB=430  # FIX59: owner raised the safety cap to 430 MiB (free tier is 500 MB)
+# FIX59: per-feed event cap (3-day window). Belgrade is large; the 430 MiB guard still rolls back if it does not fit.
+EVENT_CAP={"rs:beograd":1800000}
 HEADERS={"User-Agent":"LifeDashPro Balkan Import (https://mkdigital.app/)"}
 FEEDS=[
  ("bg:bdz","BG","BDZ Bulgaria","https://gtfs.livetransport.eu/gtfs/bdz.zip","Europe/Sofia","CC-BY-4.0","livetransport.eu / БДЖ – Пътнически превози","train",True),
@@ -146,7 +148,7 @@ def plan_feed(feed):
             accum[(stop,date)].append({"departureSecs":sec,"tripId":tid[:90],
                "line":line,"direction":head,"mode":mode})
             total+=1
-            if total>750000:raise ValueError("Too many stop-time events for Free tier")
+            if total>EVENT_CAP.get(feed_id,750000):raise ValueError(f"Too many stop-time events for Free tier ({total})")
     if not stops or not routes or not trips or total<10:raise ValueError("GTFS lacks active service in next 4 days")
     canonical=[]
     for s in stops.values():
