@@ -14,7 +14,7 @@ from psycopg.types.json import Jsonb
 PROJECT="gnqtngtuzbxohgwgvmpb"
 DB_SECRET="LDP_DEDICATED_TRANSIT_DB_URL"
 CAP_BYTES=24*1024*1024
-MAX_DB_MIB=390  # FIX58: stay under the 390 MiB safety cap
+MAX_DB_MIB=430  # FIX59: owner raised the safety cap to 430 MiB (free tier is 500 MB)
 HEADERS={"User-Agent":"LifeDashPro Balkan Import (https://mkdigital.app/)"}
 FEEDS=[
  ("bg:bdz","BG","BDZ Bulgaria","https://gtfs.livetransport.eu/gtfs/bdz.zip","Europe/Sofia","CC-BY-4.0","livetransport.eu / БДЖ – Пътнически превози","train",True),
@@ -41,7 +41,10 @@ FEEDS=[
  ("bg:burgas","BG","Burgas buses","https://files.mobilitydatabase.org/mdb-3613/latest.zip","Europe/Sofia","permission-verified-by-owner 2026-12-11","Burgasbus / Mobility Database mdb-3613","bus",True),
  ("bg:pleven","BG","Pleven trolleybus and bus","https://files.mobilitydatabase.org/mdb-2119/latest.zip","Europe/Sofia","permission-verified-by-owner 2026-12-11","Trolleybus Transport Pleven / Mobility Database mdb-2119","bus",True),
  ("bg:veliko-tarnovo","BG","Veliko Tarnovo buses","https://files.mobilitydatabase.org/mdb-3608/latest.zip","Europe/Sofia","permission-verified-by-owner 2026-12-11","ODPG Veliko Tarnovo / Mobility Database mdb-3608","bus",True),
- # Not here on purpose: ShowMeBus (already shown as TEST elsewhere), Belgrade / Sofia city feeds (large; database space).
+ # FIX59: Belgrade city + suburban (owner confirmed 2026-12-11). Imported last; the 430 MiB guard rolls a feed back if it does not fit.
+ ("rs:beograd","RS","Belgrade public transport (GSP)","https://files.mobilitydatabase.org/mdb-1027/latest.zip","Europe/Belgrade","permission-verified-by-owner 2026-12-11","Sekretarijat za javni prevoz Beograd / Mobility Database mdb-1027","bus",True),
+ ("rs:beograd-prigrad","RS","Belgrade suburban buses","https://files.mobilitydatabase.org/mdb-2925/latest.zip","Europe/Belgrade","permission-verified-by-owner 2026-12-11","Beograd Prigrad / Mobility Database mdb-2925","bus",True),
+ # Not here on purpose: ShowMeBus (already shown as TEST elsewhere); Sofia (already in its own sofia_departures cache).
  # Skopje JSP is already live in its existing protected cache; do not duplicate it here.
 ]
 def get(url):
