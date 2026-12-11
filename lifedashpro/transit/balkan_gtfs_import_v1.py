@@ -231,7 +231,7 @@ def main():
         except Exception as e:
             code=type(e).__name__
             failures.append({"feed_id":feed[0],"state":"failed","error_type":code})
-            print("BALKAN_FEED_FAIL",feed[0],code,flush=True)
+            print("BALKAN_FEED_FAIL",feed[0],code,str(e)[:160].replace("\n"," "),flush=True)  # FIX59: short reason
     os.makedirs("out",exist_ok=True)
     with open("out/balkan-import-report.json","w") as handle:
         json.dump({"project":PROJECT,"writes":not args.dry_run,"successes":results,"failures":failures},handle,indent=2)
