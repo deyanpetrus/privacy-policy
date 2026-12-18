@@ -222,6 +222,13 @@ def main():
     url=os.getenv(DB_SECRET,"")
     if not args.dry_run:verify_db(url)
     failures=[];results=[]
+    # FIX66: drop departures of past days (feeds that fail keep their old rows forever otherwise;
+    # 18.12 that was 30k expired rows / 130 MB and the German timetable import no longer fit -> expiry alerts).
+    if not args.dry_run and args.only=="all":
+        with psycopg.connect(url,sslmode="require",connect_timeout=20,autocommit=True) as conn:
+            with conn.cursor() as cur:
+                cur.execute("delete from transit_next.balkan_departures_v1 where service_date < current_date - 1")
+                print("past departures removed:",cur.rowcount,flush=True)
     for feed in selected:
         try:
             plan=plan_feed(feed)
