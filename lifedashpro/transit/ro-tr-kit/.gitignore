@@ -1,0 +1,5 @@
+.private-staging/
+*.zip
+*-report.json
+gtfs-preflight.json
+__pycache__/

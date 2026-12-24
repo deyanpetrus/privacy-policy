@@ -1,0 +1,73 @@
+# LifeDashPro NEXT: Bucharest / Konya / Izmir. Pull request = checks only (no database). Manual or daily run = feed-scoped import
+# into the dedicated NEXT Transit project. Raw GTFS packages are never uploaded.
+name: LifeDashPro RO TR GTFS
+on:
+  pull_request:
+    branches: [main]
+    paths: ['lifedashpro/transit/ro-tr-kit/**', '.github/workflows/lifedashpro-ro-tr-gtfs.yml']
+  workflow_dispatch:
+    inputs:
+      mode: {description: 'check = no writes', type: choice, required: true, default: check, options: [check, import]}
+      confirm_project_ref: {description: 'For import: exact dedicated Transit ref', type: string, default: ''}
+  schedule:
+    - cron: '12 4 * * *'
+permissions:
+  contents: read
+concurrency:
+  group: ldp-balkan-import-new-transit-only
+  cancel-in-progress: false
+jobs:
+  feeds:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:17
+        env: {POSTGRES_USER: ldp_gtfs_scratch, POSTGRES_PASSWORD: local_only, POSTGRES_DB: ldp_gtfs_scratch}
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U ldp_gtfs_scratch" --health-interval 5s --health-timeout 5s --health-retries 20
+    defaults: {run: {working-directory: lifedashpro/transit/ro-tr-kit}}
+    env:
+      SCRATCH_DB_URL: postgresql://ldp_gtfs_scratch:local_only@127.0.0.1:5432/ldp_gtfs_scratch
+      PYTHONUNBUFFERED: '1'
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: {python-version: '3.12'}
+      - run: python -m pip install --disable-pip-version-check -q "psycopg[binary]==3.2.10" -r requirements-rt.txt
+      - name: Offline and disposable-database tests
+        run: python -m unittest discover -s tests -v
+      - name: Download and validate all four sources
+        id: check
+        run: python scripts/check_gtfs.py --report "$RUNNER_TEMP/preflight.json" || echo "failed=1" >> "$GITHUB_OUTPUT"
+      - name: Trial import into the disposable database
+        if: ${{ github.event_name == 'pull_request' || inputs.mode == 'check' }}
+        run: |
+          psql "$SCRATCH_DB_URL" -q -v ON_ERROR_STOP=1 -c 'drop schema if exists transit_next cascade' -f tests/scratch_schema.sql -f sql/001_ro_tr_trip_tables.sql
+          LDP_DEDICATED_TRANSIT_DB_URL="$SCRATCH_DB_URL" python scripts/import_ro_tr.py --keep-zip "$RUNNER_TEMP/private" --report "$RUNNER_TEMP/import.json" || true
+          psql "$SCRATCH_DB_URL" -c "select relname, round(pg_total_relation_size(oid)/1048576.0,1) mib from pg_class where relkind='r' and relnamespace='transit_next'::regnamespace order by 2 desc"
+          psql "$SCRATCH_DB_URL" -c "select d.feed_id, round(sum(pg_column_size(payload))/1048576.0,1) board_mib, max(jsonb_array_length(payload)) longest from transit_next.balkan_departures_v1 d group by 1"
+      - name: Bucharest realtime ids against the static package
+        if: ${{ github.event_name == 'pull_request' || inputs.mode == 'check' }}
+        run: python scripts/match_tpbi_rt.py "$RUNNER_TEMP/private/ro-tpbi-bucharest.zip" --report "$RUNNER_TEMP/rt.json" || true
+      - name: Import into the dedicated NEXT Transit project
+        if: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'import') }}
+        env:
+          LDP_DEDICATED_TRANSIT_DB_URL: ${{ secrets.LDP_DEDICATED_TRANSIT_DB_URL }}
+          CONFIRM: ${{ github.event_name == 'schedule' && 'gnqtngtuzbxohgwgvmpb' || inputs.confirm_project_ref }}
+        run: python scripts/import_ro_tr.py --confirm-project-ref "$CONFIRM" --report "$RUNNER_TEMP/import.json"
+      - name: Report failed sources
+        if: ${{ steps.check.outputs.failed == '1' }}
+        run: echo "::error::At least one source failed validation"; exit 1
+      - name: Diagnostics only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ro-tr-diagnostics
+          path: |
+            ${{ runner.temp }}/preflight.json
+            ${{ runner.temp }}/import.json
+            ${{ runner.temp }}/rt.json
+          if-no-files-found: warn
+          retention-days: 7
