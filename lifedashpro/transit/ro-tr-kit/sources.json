@@ -1,0 +1,65 @@
+{
+  "schemaVersion": 1,
+  "sources": [
+    {
+      "id": "ro-tpbi-bucharest",
+      "country": "RO",
+      "city": "Bucharest / Ilfov",
+      "timezone": "Europe/Bucharest",
+      "kind": "gtfs",
+      "url": "https://gtfs.tpbi.ro/regional/BUCHAREST-REGION.zip",
+      "allowedHosts": ["gtfs.tpbi.ro"],
+      "licenseUrl": "https://gtfs.tpbi.ro/regional/",
+      "attribution": "Data source: TPBI (Transport Public București-Ilfov)",
+      "terms": "Free and commercial usage permitted under provider terms; buffer data, no additional load without consent, no resale of data.",
+      "realtime": {
+        "vehiclePositions": "https://gtfs.tpbi.ro/api/gtfs-rt/vehiclePositions",
+        "tripUpdates": "https://gtfs.tpbi.ro/api/gtfs-rt/tripUpdates",
+        "serviceAlerts": "https://gtfs.tpbi.ro/api/gtfs-rt/serviceAlerts"
+      },
+      "maxZipMiB": 32, "maxExpandedMiB": 256
+    },
+    {
+      "id": "tr-konya",
+      "country": "TR",
+      "city": "Konya",
+      "timezone": "Europe/Istanbul",
+      "kind": "gtfs-ckan",
+      "catalogUrl": "https://acikveri.konya.bel.tr/api/3/action/package_show?id=toplu-tasima-gtfs-verileri",
+      "fallbackUrl": "https://acikveri.konya.bel.tr/dataset/c2e034e6-e015-49c6-8eec-6e2f7de9c105/resource/c1d5a1a4-87c4-4a1d-9f4e-e1807a5b0d6e/download/gtfs_11_2026.zip",
+      "allowedHosts": ["acikveri.konya.bel.tr"],
+      "licenseUrl": "https://acikveri.konya.bel.tr/dataset/toplu-tasima-gtfs-verileri/resource/c1d5a1a4-87c4-4a1d-9f4e-e1807a5b0d6e",
+      "attribution": "Konya Büyükşehir Belediyesi — CC BY 4.0",
+      "terms": "CC BY 4.0; include attribution, license link and indicate modifications.",
+      "maxZipMiB": 32, "maxExpandedMiB": 256
+    },
+    {
+      "id": "tr-izmir-metro",
+      "country": "TR",
+      "city": "İzmir",
+      "timezone": "Europe/Istanbul",
+      "kind": "gtfs",
+      "url": "https://www.izmirmetro.com.tr/gtfs/rail-metro-gtfs.zip",
+      "allowedHosts": ["www.izmirmetro.com.tr", "izmirmetro.com.tr"],
+      "licenseUrl": "https://acikveri.bizizmir.com/en/license",
+      "resourceUrl": "https://acikveri.bizizmir.com/dataset/toplu-ulasim-gtfs-verileri/resource/c2995cbe-2e89-451b-86e7-2cc2a4f4a94a",
+      "attribution": "İzmir Metropolitan Municipality / METRO İZMİR — CC BY 4.0",
+      "terms": "CC BY 4.0 unless resource-specific terms override; verify resource terms on activation.",
+      "maxZipMiB": 8, "maxExpandedMiB": 64
+    },
+    {
+      "id": "tr-izmir-tram",
+      "country": "TR",
+      "city": "İzmir",
+      "timezone": "Europe/Istanbul",
+      "kind": "gtfs",
+      "url": "https://www.tramizmir.com/gtfs/rail-tramizmir-gtfs.zip",
+      "allowedHosts": ["www.tramizmir.com", "tramizmir.com"],
+      "licenseUrl": "https://acikveri.bizizmir.com/en/license",
+      "resourceUrl": "https://acikveri.bizizmir.com/dataset/toplu-ulasim-gtfs-verileri/resource/87cf8842-8d4b-4b09-b34f-5c8a4c9478e1",
+      "attribution": "İzmir Metropolitan Municipality / TRAM İZMİR — CC BY 4.0",
+      "terms": "CC BY 4.0 unless resource-specific terms override; verify resource terms on activation.",
+      "maxZipMiB": 8, "maxExpandedMiB": 64
+    }
+  ]
+}
