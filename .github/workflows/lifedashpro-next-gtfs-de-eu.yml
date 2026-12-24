@@ -37,7 +37,7 @@ jobs:
         run: |
           curl -L --fail --retry 3 -o "$RUNNER_TEMP/nv_free.zip" https://download.gtfs.de/germany/nv_free/latest.zip
           python -c "import zipfile,sys;sys.exit(1 if zipfile.ZipFile(sys.argv[1]).testzip() else 0)" "$RUNNER_TEMP/nv_free.zip"
-      - name: Extract + import (7 cities, fallback 4)
+      - name: Extract + import (7 cities, fallback 4, then 3)
         shell: bash
         run: |
           set -uo pipefail
@@ -49,7 +49,9 @@ jobs:
           }
           if run regensburg,munich,nuremberg,nittendorf,bremen,hamburg,hannover; then echo "### DE: 7 cities imported" >> "$GITHUB_STEP_SUMMARY"; exit 0; fi
           echo "::warning::7-city list did not pass the guard; falling back to 4 base cities"
-          run regensburg,munich,nuremberg,nittendorf && echo "### DE: 4 base cities imported" >> "$GITHUB_STEP_SUMMARY"
+          if run regensburg,munich,nuremberg,nittendorf; then echo "### DE: 4 base cities imported" >> "$GITHUB_STEP_SUMMARY"; exit 0; fi
+          echo "::warning::4 base cities did not pass the guard; falling back to 3 cities without Munich"
+          run regensburg,nuremberg,nittendorf && echo "### DE: 3 cities imported (Munich missing)" >> "$GITHUB_STEP_SUMMARY"
   eu:
     # runs after DE on manual 'both'; always() lets it run when DE was skipped or failed
     needs: [de]

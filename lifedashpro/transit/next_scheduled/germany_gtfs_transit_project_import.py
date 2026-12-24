@@ -39,6 +39,42 @@ BYTES_PER_ROW = {"stop_times": 135, "trips": 190, "stops": 260, "routes": 300, "
                  "calendar": 120, "calendar_dates": 80}
 
 
+# LDP_NEXT_FIX83: BYTES_PER_ROW already sits ~20 % above the measured size, so with --truncate-first (old and new never
+# coexist) 10 % on top covers the temp tables of the load. Without it the old, larger margin stays.
+TRUNCATE_FIRST_MARGIN = 1.10
+COMPACT_TABLE = "transit_next.balkan_departures_v1"
+FREE_PLAN_BYTES = 480 * 1048576
+
+
+def compact_bloated_cache(url: str, db_now: int) -> bool:
+    """Give the empty space inside the daily rewritten Balkan/EU cache back to the database. No row is changed.
+    VACUUM FULL writes a new copy first, so it only runs when that copy fits the free plan too."""
+    with psycopg.connect(url, autocommit=True) as c:
+        cur = c.cursor()
+        cur.execute("select to_regclass(%s) is not null", (COMPACT_TABLE,))
+        if not cur.fetchone()[0]:
+            return False
+        cur.execute(f"select coalesce(sum(pg_column_size(d.*)),0), pg_total_relation_size('{COMPACT_TABLE}') from {COMPACT_TABLE} d")
+        live, total = (int(x) for x in cur.fetchone())
+        copy = int(live * 1.2)
+        if total - copy < 20 * 1048576:
+            print("      cache is already compact", flush=True)
+            return False
+        if db_now + copy > FREE_PLAN_BYTES:
+            print("::warning::No room to compact the Balkan/EU cache safely; skipped", flush=True)
+            return False
+        cur.execute("set lock_timeout='10s'")
+        cur.execute("set statement_timeout='180s'")
+        try:
+            cur.execute(f"vacuum (full, analyze) {COMPACT_TABLE}")
+        except psycopg.Error as exc:
+            print(f"::warning::Compaction skipped ({exc.sqlstate})", flush=True)
+            return False
+        cur.execute("select pg_total_relation_size(%s::regclass)", (COMPACT_TABLE,))
+        print(f"      compacted {COMPACT_TABLE}: {total // 1048576} -> {cur.fetchone()[0] // 1048576} MB", flush=True)
+        return True
+
+
 def rows_in(path: Path) -> int:
     if not path.exists():
         return 0
@@ -141,10 +177,29 @@ def main() -> int:
                        join pg_namespace n on n.oid=c.relnamespace
                        where n.nspname='transit_data' and c.relkind='r' and c.relname = any(%s)""", (CHILD_TABLES,))
         old = cur.fetchone()[0]
+        limit = args.max_db_mb * 1048576
+        truncate_first = args.truncate_first and not args.check_only and other_feeds == 0
         predicted = db_now - (old if other_feeds == 0 else 0) + est_new
-        peak = db_now + int(est_new * 1.25)
-        if args.truncate_first and not args.check_only and other_feeds == 0 and predicted <= args.max_db_mb * 1048576:
-            print(f"[1a/4] Freeing old de-national tables first ({old // 1048576} MB) ...", flush=True)
+        # LDP_NEXT_FIX83: decide BEFORE anything is emptied. Until now the old timetable was truncated first and the
+        # size guard ran afterwards, so a refused import left the app without German city data (2026-12-23).
+        peak_of = lambda size: (size - old + int(est_new * TRUNCATE_FIRST_MARGIN)) if truncate_first else size + int(est_new * 1.25)
+        peak = peak_of(db_now)
+        if truncate_first and peak > limit:
+            print(f"[1a/4] Peak {peak // 1048576} MB is over {args.max_db_mb} MB; compacting the cache first ...", flush=True)
+            conn.commit()
+            compact_bloated_cache(url, db_now)
+            cur.execute("set local statement_timeout = 0")
+            cur.execute("set local lock_timeout = '15s'")
+            cur.execute("select pg_try_advisory_xact_lock(3832026)")
+            if not cur.fetchone()[0]:
+                raise SystemExit("Another GTFS import is running")
+            cur.execute("select pg_database_size(current_database())")
+            db_now = cur.fetchone()[0]
+            predicted, peak = db_now - old + est_new, peak_of(db_now)
+        if peak > limit:
+            raise SystemExit(f"Size guard: conservative transactional peak {peak // 1048576} MB exceeds limit; no data changed")
+        if truncate_first:
+            print(f"[1b/4] Freeing old de-national tables first ({old // 1048576} MB) ...", flush=True)
             cur.execute("update transit_data.feeds set active=false where feed_source=%s", (FEED,))
             cur.execute("truncate table " + ", ".join(f"transit_data.{t}" for t in CHILD_TABLES))
             conn.commit()
@@ -155,15 +210,12 @@ def main() -> int:
                 raise SystemExit("Another GTFS import is running")
             cur.execute("select pg_database_size(current_database())")
             db_now = cur.fetchone()[0]
-            peak = db_now + int(est_new * 1.25)
-        if peak > args.max_db_mb * 1048576:
-            raise SystemExit(f"Size guard: conservative transactional peak {peak // 1048576} MB exceeds limit; no data changed")
         mb = lambda b: round(b / 1048576)
         print(f"[1/4] DB now {mb(db_now)} MB, current de-national tables {mb(old)} MB, "
               f"estimated new {mb(est_new)} MB -> predicted {mb(predicted)} MB (limit {args.max_db_mb} MB)", flush=True)
         if other_feeds:
             raise SystemExit("Safety stop: transit_data holds other feeds too; TRUNCATE would remove them")
-        if predicted > args.max_db_mb * 1048576:
+        if predicted > limit:
             raise SystemExit("Size guard: import refused. Use fewer --service-days or fewer cities.")
         if args.check_only:
             print("Check only - nothing written.")
