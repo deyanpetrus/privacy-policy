@@ -41,3 +41,9 @@ The checker is a preflight, NOT a full GTFS spec validator; use existing full va
 - İzmir tram catalog: https://mobilitydatabase.org/feeds/gtfs/mdb-1829 — 5 routes, calendar to 16.07.2027 in indexed feed.
 
 **Validation status:** Python offline unit tests and syntax checks passed. Real upstream ZIP downloads, RT endpoints, TypeScript build with actual gateway, Supabase import, and Android build are not validated here. The exact archive and CKAN links were located from provider catalogs, not confirmed by downloading their binaries. All runtime failures must remain explicit and block unsafe activation.
+
+
+## NEXT integration (FIX92)
+- `scripts/import_ro_tr.py`: feed-scoped, transactional import into the dedicated NEXT Transit project; `sql/001_ro_tr_trip_tables.sql` adds its tables.
+- `.github/workflows/lifedashpro-ro-tr-gtfs.yml`: pull request / "check" = no writes; "import" and the daily run = import. An unchanged package is skipped until fewer than 8 service days remain.
+- Window: 14 service days. TPBI ids were matched against realtime with `scripts/match_tpbi_rt.py` (one request per endpoint).

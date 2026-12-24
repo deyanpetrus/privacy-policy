@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """RO/TR feeds -> dedicated NEXT Transit project. Feed-scoped, transactional, never touches another feed.
 
-Stops and boards go to the existing transit_next.balkan_*_v1 contract; ordered trips and shapes to gtfs_*_v1 (001 SQL).
+Stops and feed status go to the existing transit_next.balkan_*_v1 contract; trips and shapes to gtfs_*_v1 (001 SQL).
 --dry-run downloads, validates and plans only. Without it the target must be the dedicated project (or a local scratch DB).
 """
 from __future__ import annotations
@@ -15,17 +15,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from check_gtfs import ROOT, MIB, DAYS, download, resolve_url, validate_zip, sha256_file, gtfs_date, gtfs_seconds, rows
 
 PROJECT = "gnqtngtuzbxohgwgvmpb"
-# source id -> feed id of the existing contract, display name, mode when route_type is unknown, days in the rolling window.
-# 14 days do not fit the free database next to the other feeds; the job runs daily, so a failed day still leaves a valid board.
+# source id -> feed id of the existing contract, display name, mode when route_type is unknown
 FEEDS = {
-    "ro-tpbi-bucharest": ("ro:bucharest", "București–Ilfov (TPBI)", "bus", 3),
-    "tr-konya": ("tr:konya", "Konya", "bus", 3),
-    "tr-izmir-metro": ("tr:izmir-metro", "İzmir Metro", "metro", 7),
-    "tr-izmir-tram": ("tr:izmir-tram", "İzmir Tram", "tram", 7),
+    "ro-tpbi-bucharest": ("ro:bucharest", "București–Ilfov (TPBI)", "bus"),
+    "tr-konya": ("tr:konya", "Konya", "bus"),
+    "tr-izmir-metro": ("tr:izmir-metro", "İzmir Metro", "metro"),
+    "tr-izmir-tram": ("tr:izmir-tram", "İzmir Tram", "tram"),
 }
-MAX_DB_MIB = 380          # the other importers stop at 430/450; stay well below them
+WINDOW = 14               # service days, today included
+RENEW_BELOW = 8           # an unchanged package is imported again only when fewer service days than this remain
+MAX_DB_MIB = 380          # the other importers stop at 400/430; stay below them
 MIN_KEEP = 0.6            # a new package with less than 60 % of the previous stops is refused
-MAX_PER_BOARD = 2500
+TABLES = ("gtfs_trips_v1", "gtfs_variants_v1", "gtfs_timings_v1", "gtfs_services_v1", "gtfs_shapes_v1", "balkan_stops_v1")
 
 def mode_of(raw, hint):
     try: c = int(raw)
@@ -81,10 +82,10 @@ def times_of(calls):
     return t
 
 def plan(source, path, today=None):
-    feed_id, name, hint, window = FEEDS[source["id"]]
+    feed_id, name, hint = FEEDS[source["id"]]
     tz = ZoneInfo(source["timezone"]); today = today or datetime.now(tz).date()
     # Yesterday's service is included: trips after midnight (24:xx, 25:xx) still run today.
-    days = [today + timedelta(days=i) for i in range(-1, window)]
+    days = [today + timedelta(days=i) for i in range(-1, WINDOW)]
     with zipfile.ZipFile(path) as z:
         members = {PurePosixPath(i.filename).name: i for i in z.infolist() if not i.is_dir()}
         read = lambda n: rows(z, members, n)
@@ -117,28 +118,26 @@ def plan(source, path, today=None):
         freq = defaultdict(list)
         for r in read("frequencies.txt"):
             if r["trip_id"] in trips: freq[r["trip_id"]].append((gtfs_seconds(r["start_time"]), gtfs_seconds(r["end_time"]), int(r["headway_secs"]), r.get("exact_times") == "1"))
-        timing_ids, out_trips, board, lines_at, modes_at = {}, [], defaultdict(list), defaultdict(set), defaultdict(set)
-        used_shapes, estimated, skipped, events = set(), 0, 0, 0
+        services, variants, timings, out_trips = {}, {}, {}, []
+        lines_at, modes_at = defaultdict(set), defaultdict(set)
+        used_shapes, estimated, skipped, per_day = set(), 0, 0, defaultdict(int)
         for tid, (rid, sid, head, shape) in trips.items():
             c = sorted(calls.get(tid, []))
             if len(c) < 2: skipped += 1; continue
             secs = times_of(c); line, mode, _, _ = routes[rid]; start = secs[0]
+            if secs[-1] >= 172800: raise ValueError("TRIP_TIME_OUT_OF_RANGE")
             head = head or stops[c[-1][2]][0][:140]
-            key = (tuple(x[2] for x in c), tuple(x[0] for x in c), tuple(s - start for s in secs))
-            timing = timing_ids.setdefault(key, len(timing_ids) + 1)
+            closed = tuple(x[0] for x in c if (tid, x[0]) in no_board)
+            variant = variants.setdefault((rid, line, mode, head, shape, tuple(x[2] for x in c), tuple(x[0] for x in c), closed), len(variants) + 1)
+            timing = timings.setdefault(tuple(t - start for t in secs), len(timings) + 1)
+            service = services.setdefault(tuple(sorted(active[sid])), len(services) + 1)
             # A frequency trip is only a template: its real runs come from the headway, marked as estimated unless exact_times=1.
-            runs = [(f"{tid}@{s}", s, not exact) for a, b, h, exact in freq[tid] for s in range(a, b, h)] if tid in freq else [(tid, start, False)]
+            runs = [(f"{tid}@{t}", t, not exact) for a, b, h, exact in freq[tid] for t in range(a, b, h)] if tid in freq else [(tid, start, False)]
             for run, first, est in runs:
                 if len(run) > 100: raise ValueError("TRIP_ID_TOO_LONG")
-                if first + secs[-1] - start >= 172800: raise ValueError("TRIP_TIME_OUT_OF_RANGE")
-                out_trips.append((feed_id, run, rid, shape, timing, first)); estimated += est
-                for i, (seq, _, stop) in enumerate(c):
-                    lines_at[stop].add(line); modes_at[stop].add(mode)
-                    if i == len(c) - 1 or (tid, seq) in no_board: continue  # nobody boards at the last stop
-                    item = {"departureSecs": first + secs[i] - start, "tripId": run, "line": line, "direction": head, "mode": mode, "seq": seq}
-                    if est: item["est"] = 1
-                    for d in active[sid]:
-                        if d >= today or item["departureSecs"] >= 86400: board[(stop, d)].append(item); events += 1
+                out_trips.append((feed_id, run, variant, timing, service, first, est)); estimated += est
+            for d in active[sid]: per_day[d] += len(runs)
+            for _, _, stop in c: lines_at[stop].add(line); modes_at[stop].add(mode)
             if shape: used_shapes.add(shape)
         raw = defaultdict(list)
         for r in read("shapes.txt"):
@@ -147,19 +146,15 @@ def plan(source, path, today=None):
     have = {s[1] for s in shapes}
     order = ["metro", "train", "tram", "bus", "ferry", "other"]
     out_stops = [(feed_id, s, *stops[s][:3], min(modes_at[s], key=order.index), sorted(lines_at[s])[:80], stops[s][3]) for s in lines_at]
-    boards = [(feed_id, stop, d, sorted(v, key=lambda x: (x["departureSecs"], x["line"], x["tripId"]))) for (stop, d), v in board.items()]
-    if not boards or not out_trips: raise ValueError("NO_ACTIVE_SERVICE")
-    if max(len(b[3]) for b in boards) > MAX_PER_BOARD: raise ValueError("BOARD_TOO_LARGE")
+    if not out_trips or not per_day.get(today, 0) + per_day.get(days[2], 0): raise ValueError("NO_ACTIVE_SERVICE")
     last = min(until, days[-1])
     if last < today: raise ValueError("EXPIRED")
-    per_day = {str(d): len({x["tripId"] for b in boards if b[2] == d for x in b[3]}) for d in days[1:]}
-    return {"feed_id": feed_id, "name": name, "hint": hint, "source": source, "stops": out_stops, "boards": boards,
-            "trips": [(*t[:3], t[3] if t[3] in have else None, *t[4:]) for t in out_trips],
-            "timings": [(feed_id, i, list(k[0]), list(k[1]), list(k[2])) for k, i in timing_ids.items()], "shapes": shapes,
-            "routes": [(feed_id, r, v[0], v[2], v[3], feed_id) for r, v in routes.items()],
-            "valid_from": today, "valid_until": last, "calendar_until": until, "events": events, "sha": sha256_file(path),
-            "report": {"feed_id": feed_id, "stops": len(out_stops), "departures": events, "trips": len(out_trips), "timings": len(timing_ids), "shapes": len(shapes),
-                       "shape_chars": sum(len(s[2]) for s in shapes), "estimated_trips": estimated, "skipped_trips": skipped, "trips_per_day": per_day,
+    return {"feed_id": feed_id, "name": name, "hint": hint, "source": source, "stops": out_stops, "trips": out_trips, "shapes": shapes,
+            "variants": [(feed_id, n, *k[:4], k[4] if k[4] in have else None, list(k[5]), list(k[6]), list(k[7])) for k, n in variants.items()],
+            "timings": [(feed_id, n, list(k)) for k, n in timings.items()], "services": [(feed_id, n, list(k)) for k, n in services.items()],
+            "routes": [(feed_id, r, v[0], v[2], v[3], feed_id) for r, v in routes.items()], "valid_from": today, "valid_until": last, "sha": sha256_file(path),
+            "report": {"feed_id": feed_id, "stops": len(out_stops), "trips": len(out_trips), "variants": len(variants), "timings": len(timings), "services": len(services),
+                       "shapes": len(shapes), "estimated_trips": estimated, "skipped_trips": skipped, "trips_per_day": {str(d): per_day.get(d, 0) for d in days[1:]},
                        "window": [str(today), str(last)], "calendar_until": str(until)}}
 
 def verify_db(url):
@@ -169,33 +164,35 @@ def verify_db(url):
     if p.scheme not in ("postgres", "postgresql") or not ok or not p.password: raise RuntimeError("SAFE_STOP_WRONG_DB_TARGET")
     return True
 
-def save(p, conn, fail=False):
+def save(p, conn, fail=False, force=False):
     f, src = p["feed_id"], p["source"]
     with conn.transaction(), conn.cursor() as cur:
         size = lambda: cur.execute("select pg_database_size(current_database())").fetchone()[0] / MIB
         cur.execute("set local lock_timeout='60s'"); cur.execute("set local statement_timeout='10min'")
         cur.execute("select pg_advisory_xact_lock(20261119,4701)")  # the same lock as the Balkan importer: one writer at a time
+        old = cur.execute("select stops,source_hash,valid_until from transit_next.balkan_feed_meta_v1 where feed_id=%s and active and valid_until>=current_date", (f,)).fetchone()
+        if old and not force and old[1] == p["sha"] and (old[2] >= p["valid_until"] or (old[2] - p["valid_from"]).days >= RENEW_BELOW): return "unchanged"
         if size() > MAX_DB_MIB: raise RuntimeError("FREE_TIER_QUOTA_GUARD")
-        old = cur.execute("select stops from transit_next.balkan_feed_meta_v1 where feed_id=%s and valid_until>=current_date", (f,)).fetchone()
         if old and old[0] and len(p["stops"]) < MIN_KEEP * old[0]: raise RuntimeError("COVERAGE_DROP")
         cur.execute("""insert into transit_next.balkan_feed_meta_v1(feed_id,country_code,display_name,source_url,license_note,attribution,mode_hint,active,published)
           values(%s,%s,%s,%s,%s,%s,%s,false,false) on conflict(feed_id) do update set display_name=excluded.display_name,source_url=excluded.source_url,
           license_note=excluded.license_note,attribution=excluded.attribution,mode_hint=excluded.mode_hint""",
           (f, src["country"], p["name"], src.get("resourceUrl") or src["licenseUrl"], (src["terms"] + " Adapted: rolling subset of service days.")[:400], src["attribution"], p["hint"]))
-        for t in ("gtfs_trips_v1", "gtfs_timings_v1", "gtfs_shapes_v1", "balkan_stops_v1"):  # boards go with their stops (FK of the same feed)
+        for t in TABLES:
             cur.execute(f"delete from transit_next.{t} where feed_id=%s", (f,))
         def put(table, cols, data):
             with cur.copy(f"copy transit_next.{table}({cols}) from stdin") as cp:
                 for r in data: cp.write_row(r)
         put("balkan_stops_v1", "feed_id,stop_id,name,lat,lon,mode,lines,platform", p["stops"])
-        put("balkan_departures_v1", "feed_id,stop_id,service_date,payload", ((*b[:3], json.dumps(b[3], ensure_ascii=False, separators=(",", ":"))) for b in p["boards"]))
         put("gtfs_shapes_v1", "feed_id,shape_id,path", p["shapes"])
-        put("gtfs_timings_v1", "feed_id,timing_id,stop_ids,seqs,offsets", p["timings"])
-        put("gtfs_trips_v1", "feed_id,trip_id,route_id,shape_id,timing_id,start_secs", p["trips"])
+        put("gtfs_services_v1", "feed_id,service_no,dates", p["services"])
+        put("gtfs_variants_v1", "feed_id,variant_no,route_id,line,mode,direction,shape_id,stop_ids,seqs,no_board", p["variants"])
+        put("gtfs_timings_v1", "feed_id,timing_no,offsets", p["timings"])
+        put("gtfs_trips_v1", "feed_id,trip_id,variant_no,timing_no,service_no,start_secs,estimated", p["trips"])
         cur.execute("delete from transit_next.rt_route_names_v1 where rt_feed_id=%s", (f,))
         cur.executemany("insert into transit_next.rt_route_names_v1(rt_feed_id,route_id,short_name,long_name,route_type,static_feed_id) values(%s,%s,%s,%s,%s,%s)", p["routes"])
         cur.execute("""update transit_next.balkan_feed_meta_v1 set active=true,published=true,loaded_at=now(),valid_from=%s,valid_until=%s,stops=%s,departures=%s,source_hash=%s
-          where feed_id=%s""", (p["valid_from"], p["valid_until"], len(p["stops"]), p["events"], p["sha"], f))
+          where feed_id=%s""", (p["valid_from"], p["valid_until"], len(p["stops"]), len(p["trips"]), p["sha"], f))
         if fail: raise RuntimeError("EXPECTED_TEST_ROLLBACK")
         if size() > MAX_DB_MIB: raise RuntimeError("POSTIMPORT_FREE_TIER_QUOTA_GUARD")
         return round(size(), 1)

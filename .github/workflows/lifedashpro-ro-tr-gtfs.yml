@@ -47,7 +47,7 @@ jobs:
           psql "$SCRATCH_DB_URL" -q -v ON_ERROR_STOP=1 -c 'drop schema if exists transit_next cascade' -f tests/scratch_schema.sql -f sql/001_ro_tr_trip_tables.sql
           LDP_DEDICATED_TRANSIT_DB_URL="$SCRATCH_DB_URL" python scripts/import_ro_tr.py --keep-zip "$RUNNER_TEMP/private" --report "$RUNNER_TEMP/import.json" || true
           psql "$SCRATCH_DB_URL" -c "select relname, round(pg_total_relation_size(oid)/1048576.0,1) mib from pg_class where relkind='r' and relnamespace='transit_next'::regnamespace order by 2 desc"
-          psql "$SCRATCH_DB_URL" -c "select d.feed_id, round(sum(pg_column_size(payload))/1048576.0,1) board_mib, max(jsonb_array_length(payload)) longest from transit_next.balkan_departures_v1 d group by 1"
+          psql "$SCRATCH_DB_URL" -f tests/smoke.sql
       - name: Bucharest realtime ids against the static package
         if: ${{ github.event_name == 'pull_request' || inputs.mode == 'check' }}
         run: python scripts/match_tpbi_rt.py "$RUNNER_TEMP/private/ro-tpbi-bucharest.zip" --report "$RUNNER_TEMP/rt.json" || true

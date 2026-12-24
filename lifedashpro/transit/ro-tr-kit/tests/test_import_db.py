@@ -32,14 +32,12 @@ class Plan(unittest.TestCase):
     def test_plan(self):
         with tempfile.TemporaryDirectory() as d:
             p = M.plan(SRC["tr-konya"], feed(d, "a.zip", exceptions="D,20261225,2\n"), DAY)
-        b = {(x[1], x[2]): x[3] for x in p["boards"]}
-        self.assertEqual([t["departureSecs"] for t in b[("S1", DAY)] if t["tripId"] == "t1"], [28800])
-        self.assertEqual([t["departureSecs"] for t in b[("S2", DAY)] if t["tripId"] == "t1"], [29100])        # empty time interpolated
-        self.assertEqual([t["departureSecs"] for t in b[("S2", date(2026, 12, 23))]], [87600])                 # after midnight, no modulo
-        self.assertNotIn(("S1", date(2026, 12, 25)), b)                                                        # calendar exception
-        f = [t for t in b[("S1", DAY)] if t["line"] == "F"]
-        self.assertEqual([(t["departureSecs"], t["est"]) for t in f], [(21600, 1), (22800, 1), (24000, 1)])    # headway, not the template
-        self.assertFalse(any(k[0] == "S3" for k in b))                                                         # last stop is not a departure
+        off = {t[1]: t[2] for t in p["timings"]}; t = {x[1]: x for x in p["trips"]}; srv = {x[1]: x[2] for x in p["services"]}
+        self.assertEqual((t["t1"][5], off[t["t1"][3]]), (28800, [0, 300, 600]))                      # empty time interpolated
+        self.assertEqual((t["night"][5], off[t["night"][3]][-1]), (85800, 3000))                      # after midnight, no modulo
+        self.assertNotIn(date(2026, 12, 25), srv[t["t1"][4]]); self.assertIn(DAY, srv[t["t1"][4]])  # calendar exception
+        self.assertEqual([(x[5], x[6]) for x in p["trips"] if x[1].startswith("tpl")], [(21600, True), (22800, True), (24000, True)])
+        self.assertNotIn("tpl", t)                                                                    # headway, not the template
         self.assertEqual(M.encode([(38.5, -120.2), (40.7, -120.95), (43.252, -126.453)]), "_p~iF~ps|U_ulLnnqC_mqNvxq`@")
 
 @unittest.skipUnless(URL, "no scratch database")
@@ -54,7 +52,7 @@ class Database(unittest.TestCase):
     def tearDown(self): self.db.close()
     def mark(self, f):
         return tuple(self.db.execute(f"select md5(coalesce(string_agg(t::text,'|' order by t::text),'')) from transit_next.{t} t where feed_id=%s", (f,)).fetchone()[0]
-                     for t in ("balkan_feed_meta_v1", "balkan_stops_v1", "balkan_departures_v1", "gtfs_trips_v1", "gtfs_timings_v1", "gtfs_shapes_v1"))
+                     for t in ("balkan_feed_meta_v1", "balkan_stops_v1", "balkan_departures_v1", "gtfs_trips_v1", "gtfs_variants_v1", "gtfs_timings_v1", "gtfs_services_v1", "gtfs_shapes_v1"))
     def test_scoped_replace_and_rollback(self):
         with tempfile.TemporaryDirectory() as d:
             today = self.db.execute("select current_date").fetchone()[0]
@@ -65,10 +63,16 @@ class Database(unittest.TestCase):
             a2 = M.plan(SRC["tr-konya"], feed(d, "a2.zip", stops=("S1", "S2", "S3"), extra="R,D,t2,Back,\n"), today)
             with self.assertRaises(RuntimeError): M.save(a2, self.db, fail=True)
             self.assertEqual(self.mark("tr:konya"), own)
-            small = {**a, "stops": a["stops"][:1]}
+            small = {**a, "stops": a["stops"][:1], "sha": "other"}
             with self.assertRaisesRegex(RuntimeError, "COVERAGE_DROP"): M.save(small, self.db)
             M.save(a2, self.db)
             self.assertEqual((self.mark("rs:beograd"), self.mark("tr:izmir-tram")), other)
+            self.assertEqual(M.save(a2, self.db), "unchanged")
+        q = lambda stop, now, window=3600, day=today: [(r[0], r[2], r[7]) for r in self.db.execute("select * from public.transit_next_gtfs_board_v1('tr:konya',%s,%s,%s,%s)", (stop, day, now, window)).fetchall()]
+        self.assertEqual(q("S2", 28800), [("t1", 29100, False)])
+        self.assertEqual(q("S3", 28800), [])                       # the last stop is not a departure
+        self.assertEqual(q("S2", 600), [("night", 87600, False)])  # 24:20 of the previous service day
+        self.assertEqual(q("S1", 21600), [("tpl@21600", 21600, True), ("tpl@22800", 22800, True), ("tpl@24000", 24000, True)])
         trip = self.db.execute("select public.transit_next_gtfs_trip_v1('tr:konya','t1')").fetchone()[0]
         self.assertEqual([(s["id"], s["seq"], s["secs"]) for s in trip["stops"]], [("S1", 10, 28800), ("S2", 20, 29100), ("S3", 30, 29400)])
         self.assertTrue(trip["path"])
