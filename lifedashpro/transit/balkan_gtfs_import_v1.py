@@ -14,7 +14,7 @@ from psycopg.types.json import Jsonb
 PROJECT="gnqtngtuzbxohgwgvmpb"
 DB_SECRET="LDP_DEDICATED_TRANSIT_DB_URL"
 CAP_BYTES=24*1024*1024
-MAX_DB_MIB=430  # FIX59: owner raised the safety cap to 430 MiB (free tier is 500 MB)
+MAX_DB_MIB=455  # FIX94: owner raised the safety cap to 455 MiB (free tier is 500 MB)
 # FIX59: per-feed event cap (3-day window). Belgrade is large; the 430 MiB guard still rolls back if it does not fit.
 EVENT_CAP={"rs:beograd":3200000}
 FEED_DAYS={"rs:beograd":3}  # 3 days fit: jsonb payloads compress well (2 days = +8 MB)

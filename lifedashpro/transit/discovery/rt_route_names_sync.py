@@ -15,7 +15,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parent))
 from mobility_database_sync import api,SECRET  # same auth + retry policy as the discovery job
 
 MAX_ZIP=260*1048576
-DB_GUARD_BYTES=375*1048576
+DB_GUARD_BYTES=455*1048576
 
 def download(url:str,dest:str):
     req=Request(url,headers={"user-agent":"LifeDashPro-RouteNames/1.0"})

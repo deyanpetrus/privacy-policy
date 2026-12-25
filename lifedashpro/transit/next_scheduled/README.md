@@ -5,7 +5,7 @@ Workflow: `.github/workflows/lifedashpro-next-gtfs-de-eu.yml`
 | Job | When (UTC) | What | Size guard |
 |---|---|---|---|
 | `de` | daily 01:40 | gtfs.de nv_free → 2 days, 6 km around the cities (7 cities, fallback 4) → `transit_data` | peak ≤ 380 MiB |
-| `eu` | odd days 03:05 | `eu_gtfs_import.py` feeds (licensed only) → `transit_next.balkan_*_v1` | ≤ 355 MiB per feed |
+| `eu` | odd days 03:05 | `eu_gtfs_import.py` feeds (licensed only) → `transit_next.balkan_*_v1` | ≤ 455 MiB per feed |
 
 All jobs share the concurrency group `lifedashpro-dedicated-transit-import` with the Sofia/rail/bus
 compact slots (cap 390 MiB), so they never write at the same time and Sofia keeps ~36 MiB of headroom.

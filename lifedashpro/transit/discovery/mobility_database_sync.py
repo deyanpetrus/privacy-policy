@@ -21,7 +21,7 @@ ENDPOINTS=(("gtfs","gtfs_feeds",100,5),
            ("gtfs_rt","gtfs_rt_feeds",100,3),
            ("gbfs","gbfs_feeds",100,2))
 MAX_RECORDS=6500
-DB_GUARD_BYTES=375*1048576
+DB_GUARD_BYTES=455*1048576
 OUT=Path(os.environ.get("RUNNER_TEMP","/tmp"))/"lifedashpro-mobility-api"
 SECRET="MOBILITY_DATABASE_REFRESH_TOKEN"
 

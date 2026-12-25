@@ -45,7 +45,7 @@ jobs:
           run() {
             rm -rf "$RUNNER_TEMP/subset"
             python "$SCRIPTS/germany_gtfs_selective_extract.py" --zip "$RUNNER_TEMP/nv_free.zip" --out-dir "$RUNNER_TEMP/subset" --radius-km 6 --service-days 2 --city-ids "$1" &&
-            python "$SCRIPTS/germany_gtfs_transit_project_import.py" --dir "$RUNNER_TEMP/subset" --db-url-env LDP_DEDICATED_TRANSIT_DB_URL --max-db-mb 380 --truncate-first --source-url "$SRC"
+            python "$SCRIPTS/germany_gtfs_transit_project_import.py" --dir "$RUNNER_TEMP/subset" --db-url-env LDP_DEDICATED_TRANSIT_DB_URL --max-db-mb 455 --truncate-first --source-url "$SRC"
           }
           if run regensburg,munich,nuremberg,nittendorf,bremen,hamburg,hannover; then echo "### DE: 7 cities imported" >> "$GITHUB_STEP_SUMMARY"; exit 0; fi
           echo "::warning::7-city list did not pass the guard; falling back to 4 base cities"
@@ -67,7 +67,7 @@ jobs:
         run: |
           [[ -n "$LDP_DEDICATED_TRANSIT_DB_URL" && "$LDP_DEDICATED_TRANSIT_DB_URL" == *gnqtngtuzbxohgwgvmpb* ]] || { echo "::error::Wrong or missing transit DB secret"; exit 1; }
       - name: Import licensed EU feeds (3 days)
-        run: python "$SCRIPTS/eu_gtfs_import.py" --days 3 --max-db-mb 355 --work "$RUNNER_TEMP/eu" --db-url-env LDP_DEDICATED_TRANSIT_DB_URL 2>&1 | tee "$RUNNER_TEMP/eu.log"; exit ${PIPESTATUS[0]}
+        run: python "$SCRIPTS/eu_gtfs_import.py" --days 3 --max-db-mb 455 --work "$RUNNER_TEMP/eu" --db-url-env LDP_DEDICATED_TRANSIT_DB_URL 2>&1 | tee "$RUNNER_TEMP/eu.log"; exit ${PIPESTATUS[0]}
         shell: bash
       - if: always()
         run: grep -E "DONE|ERROR|Size guard|SUMMARY" "$RUNNER_TEMP/eu.log" >> "$GITHUB_STEP_SUMMARY" || true
