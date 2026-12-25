@@ -339,7 +339,7 @@ def main() -> int:
                 cur.execute("""insert into transit_next.balkan_feed_meta_v1 (feed_id,country_code,display_name,source_url,attribution,
                                license_note,mode_hint,valid_from,valid_until,loaded_at,stops,departures,source_hash,active,published)
                                values (%s,%s,%s,%s,%s,%s,%s,%s,%s,now(),%s,%s,%s,true,true)""",
-                            (f["id"], f["cc"], f["name"], f.get("used_url", f["urls"][0]), f["attribution"], f["license"],
+                            (f["id"], f["cc"], f["name"], f.get("used_url") or (f.get("urls") or [""])[0], f["attribution"], f["license"],
                              "train" if f["mode"] in ("rail", "fixed") else "bus", dates[0], dates[-1], len(stops), min(n, 2_000_000_000), h))
                 with cur.copy("copy transit_next.balkan_stops_v1 (feed_id,stop_id,name,lat,lon,mode,lines) from stdin") as cp:
                     for sid, name, lat, lon, mode, ls in stops:
