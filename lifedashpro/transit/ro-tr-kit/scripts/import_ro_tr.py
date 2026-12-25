@@ -24,7 +24,7 @@ FEEDS = {
 }
 WINDOW = 14               # service days, today included
 RENEW_BELOW = 8           # an unchanged package is imported again only when fewer service days than this remain
-MAX_DB_MIB = 380          # the other importers stop at 400/430; stay below them
+MAX_DB_MIB = 455          # FIX94: one common limit for all importers (free plan: 500 MB)
 MIN_KEEP = 0.6            # a new package with less than 60 % of the previous stops is refused
 TABLES = ("gtfs_trips_v1", "gtfs_variants_v1", "gtfs_timings_v1", "gtfs_services_v1", "gtfs_shapes_v1", "balkan_stops_v1")
 

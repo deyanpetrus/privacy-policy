@@ -16,11 +16,14 @@ from __future__ import annotations
 import argparse
 import csv
 import hashlib
+import html
 import io
 import json
 import os
+import re
 import sys
 import time
+import urllib.parse
 import urllib.request
 import zipfile
 from datetime import date, datetime, timedelta, timezone
@@ -46,6 +49,8 @@ FEEDS = [
      # FIX45b: the download link changes with every upload, so the newest ZIP is looked up in the CKAN catalogue.
      "ckan": ["https://data.opentransportdata.swiss/api/3/action/package_show?id=timetable-2027-gtfs2020",
               "https://data.opentransportdata.swiss/api/3/action/package_show?id=timetable-2026-gtfs2020"],
+     "pages": ["https://data.opentransportdata.swiss/en/dataset/timetable-2027-gtfs2020",
+               "https://data.opentransportdata.swiss/en/dataset/timetable-2026-gtfs2020"],
      "urls": [],
      "attribution": "opentransportdata.swiss", "license": "opendata.swiss terms BY (source must be named)", "mode": "rail",
      "license_ok": True},
@@ -114,6 +119,20 @@ def rows(zf: zipfile.ZipFile, name: str):
         yield from csv.DictReader(io.TextIOWrapper(fh, encoding="utf-8-sig", newline=""))
 
 
+def page_zip(page: str) -> str | None:
+    """FIX94: the catalogue API answers 403 without an account; the public dataset page names the same official ZIP."""
+    req = urllib.request.Request(page, headers={"User-Agent": "LifeDashPro-GTFS/1.0 (+info@mkdigital.app)", "Accept": "text/html"})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        body = r.read(4_000_000).decode("utf-8", "replace")
+    base, found = urllib.parse.urlsplit(page), {}
+    for link in re.findall(r"""(?:href|data-url)\s*=\s*["']([^"']+gtfs_fp\d{4}_\d{8}\.zip[^"']*)["']""", body, re.I):
+        url = urllib.parse.urljoin(page, html.unescape(link))
+        part = urllib.parse.urlsplit(url)
+        if part.scheme == "https" and part.netloc == base.netloc and "/download/" in part.path:
+            found[re.search(r"gtfs_fp\d{4}_(\d{8})", url, re.I).group(1)] = url
+    return found[max(found)] if found else None
+
+
 def download(feed: dict, work: Path) -> Path:
     dest = work / (feed["id"].replace(":", "_") + ".zip")
     if dest.exists() and time.time() - dest.stat().st_mtime < 20 * 3600:
@@ -135,6 +154,14 @@ def download(feed: dict, work: Path) -> Path:
                 urls.append(zips[0]["url"])
         except Exception as e:
             print(f"   catalogue lookup failed ({api.rsplit('=', 1)[-1]}): {e}", flush=True)
+    for page in ([] if urls else feed.get("pages") or []):
+        try:
+            url = page_zip(page)
+            if url:
+                urls.append(url)
+                break
+        except Exception as e:
+            print(f"   dataset page failed ({page.rsplit('/', 1)[-1]}): {e}", flush=True)
     for url in urls:
         try:
             print(f"   download {url}", flush=True)

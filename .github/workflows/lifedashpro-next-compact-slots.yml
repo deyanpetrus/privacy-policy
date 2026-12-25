@@ -46,7 +46,7 @@ jobs:
           text=Path("lifedashpro/transit/next_compact_slot_refresh.py").read_text()
           for required in ("verify_target(url)", "gnqtngtuzbxohgwgvmpb",
                            "pg_try_advisory_xact_lock(820617,20261017)",
-                           "MAX_DB_BYTES = 390", "pg_database_size(current_database())",
+                           "MAX_DB_BYTES = 455", "pg_database_size(current_database())",
                            "active_slot", "SOURCE_VERIFIED", "SAFE_IMPORT_STOP",
                            "transit_next.", "MAX_PAYLOAD_BYTES"):
               assert required in text, required
