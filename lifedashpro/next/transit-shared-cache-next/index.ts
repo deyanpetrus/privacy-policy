@@ -475,14 +475,14 @@ async function deNationalBusDepartures(req:AnyObject){
 
 
 // V8: additional, protected Balkan GTFS adapters. Existing Sofia and MK stay authoritative.
-function balkanFeed(s:string){return /^(?:(?:bg|ba):[a-z0-9-]{2,60}|al:tirana)$/.test(s)}
+function balkanFeed(s:string){return /^(?:(?:bg|ba):[a-z0-9-]{2,60}|al:tirana|ch:rail)$/.test(s)}
 function balkanClock(tz:string){
  const parts=new Intl.DateTimeFormat("en-GB",{timeZone:tz,year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"}).formatToParts(new Date());
  const x:Record<string,string>={};for(const p of parts)x[p.type]=p.value;
  return {date:x.year+"-"+x.month+"-"+x.day,seconds:Number(x.hour)*3600+Number(x.minute)*60+Number(x.second)};
 }
 async function balkanLocalNear(body:AnyObject){
- if(body.action!=="nearby"||!["BG","BA","AL"].includes(body.country))return null;
+ if(body.action!=="nearby"||!["BG","BA","AL","CH"].includes(body.country))return null;
  // Sofia official GTFS + LIVE remains the preferred source in its existing footprint.
  if(body.country==="BG"&&Number(body.lat)>42.47&&Number(body.lat)<42.91&&
  Number(body.lon)>23.05&&Number(body.lon)<23.60)return null;
@@ -516,7 +516,7 @@ async function balkanLocalBoard(body:AnyObject){
  const feed=str(body.feedSource,80),rawStop=str(body.stopId,180);
  if(!balkanFeed(feed)||body.action!=="departures"||!rawStop)return null;
  const stop=rawStop.startsWith(feed+":")?rawStop.slice(feed.length+1):rawStop;
- const tz=feed.startsWith("ba:")?"Europe/Sarajevo":feed.startsWith("al:")?"Europe/Tirane":"Europe/Sofia";// LDP_NEXT_FIX93: Tirana; the zone belongs to the feed
+ const tz=feed.startsWith("ba:")?"Europe/Sarajevo":feed.startsWith("al:")?"Europe/Tirane":feed.startsWith("ch:")?"Europe/Zurich":"Europe/Sofia";// LDP_NEXT_FIX93: Tirana; the zone belongs to the feed
  const clock=balkanClock(tz),today=clock.date;
  const before=new Date(Date.parse(today+"T00:00:00Z")-86400000).toISOString().slice(0,10);
  const after=new Date(Date.parse(today+"T00:00:00Z")+86400000).toISOString().slice(0,10);
@@ -551,7 +551,22 @@ async function invokeExisting(a:{origin:string,key:string,jwt:string},body:AnyOb
  const localBoard=await balkanLocalBoard(body);
  if(localBoard)return localBoard;
  const localNear=await balkanLocalNear(body);
- if(localNear)return localNear;
+ if(localNear&&body.country!=="CH")return localNear;
+ if(localNear){
+  // LDP_NEXT_FIX94: Swiss trains from our own timetable, buses and trams from Transitland. A large station (Zurich HB) does not
+  // answer there in time, so the same station is not listed twice.
+  const rail=localNear.body.stops as AnyObject[],plain=(s:unknown)=>String(s||"").toLowerCase().replace(/[^\p{L}\p{N}]+/gu,"");
+  const names=new Set(rail.map(x=>plain(x.name)));
+  let rest:AnyObject[]=[];
+  try{
+   const r=await fetch(a.origin+"/functions/v1/transit-tl-next",{method:"POST",headers:callerHeaders(a),body:JSON.stringify(body),signal:AbortSignal.timeout(12000)});
+   const j=r.ok?obj(await r.json()):{};
+   rest=(Array.isArray(j.stops)?j.stops:[]).map(obj).filter(x=>!names.has(plain(x.name)));
+  }catch(_){/* the trains stay */}
+  const stops=[...rail,...rest].sort((x,y)=>Number(x.distanceM)-Number(y.distanceM)).slice(0,60);
+  return {ok:true,status:200,body:{...localNear.body,providerId:rest.length?"ch-mixed":"ch:rail",provider:"opentransportdata.swiss"+(rest.length?" + Transitland v2":""),
+   sourceUrl:"https://opentransportdata.swiss/",stops}};
+ }
  // NEXT-only German nearby query: the national subset can be sparse and MUST
  // NOT prevent Transitland / DB fallback. Preserve legacy as fail-safe.
  if(body.action==="departures"&&body.country==="DE"&&(body.feedSource==="de-national"||String(body.stopId||"").startsWith("de-national:")))return deNationalBusDepartures(body);
