@@ -83,9 +83,9 @@ RAIL_TYPES = {2} | set(range(100, 118))
 # "fixed": everything on rails (train, metro, tram, funicular) - city networks without the large bus part
 FIXED_TYPES = RAIL_TYPES | {0, 1, 5, 7, 11, 12} | set(range(400, 500)) | set(range(900, 1000)) | {1400}
 MODE_OF = {0: "tram", 1: "metro", 2: "train", 3: "bus", 4: "ferry", 5: "tram", 6: "other", 7: "other", 11: "bus", 12: "train"}
-BYTES_PER_DEP = 70     # measured-ish: jsonb item in a compressed TOAST array + row overhead
+BYTES_PER_DEP = 65     # deliberately high; measured 2026-12-26: about 20-25 bytes per item on disk
 BYTES_PER_STOP = 250
-BYTES_PER_ARR = 60       # one item per trip and day in balkan_arrivals_v1
+BYTES_PER_ARR = 35     # one item per trip and day in balkan_arrivals_v1 (measured 33 with index)
 
 
 def route_mode(rt: int) -> str:
