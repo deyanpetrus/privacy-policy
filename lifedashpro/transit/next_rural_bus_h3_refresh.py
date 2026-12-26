@@ -8,7 +8,7 @@ transit_next.bus_* only. No changes to transit_data, navigation or production.
 from __future__ import annotations
 import argparse,csv,io,json,math,os,sys,urllib.request,zipfile
 from collections import defaultdict
-from datetime import datetime,timedelta
+from datetime import datetime,timedelta,timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from zoneinfo import ZoneInfo
@@ -43,6 +43,9 @@ PRE_DB_CAP=440*1048576
 POST_DB_CAP=455*1048576
 MIN_STOPS=15
 MIN_EVENTS=40
+NEUSTADT="Neustadt an der Donau"
+MIN_NEUSTADT_STOPS=3
+HORIZONS=(35,27)
 
 def fail(msg):raise RuntimeError(msg)
 def distance(a,b,c,d):
@@ -97,9 +100,49 @@ def service_calendar(z,dates):
             elif row.get("exception_type")=="2":daily[day].discard(sid)
     if not any(daily.values()):fail("NO_ACTIVE_CALENDAR_SERVICES")
     return daily
-def build(archive):
-    now=datetime.now(ZoneInfo(TIMEZONE))
-    dates=[now.date(),now.date()+timedelta(days=1)]
+def check_neustadt(z, start, served, local_trips, routes):
+    """Validate sparse service using the same GTFS, without importing future rows."""
+    if served>=MIN_NEUSTADT_STOPS:
+        return
+    if served:
+        # A weekend or holiday can have just one served stop. Require independent
+        # evidence of normal service on a single date, including GTFS exceptions.
+        days=[start+timedelta(days=i) for i in range(1,8)]
+        calendar=service_calendar(z,[start,*days])
+        confirmed={day:set() for day in days}
+        for trip in rows(z,"trips.txt"):
+            stops=local_trips.get(trip.get("trip_id"))
+            if not stops or trip.get("route_id") not in routes:
+                continue
+            for day in days:
+                if trip.get("service_id") in calendar[day]:
+                    confirmed[day].update(stops)
+        for day in days:
+            if len(confirmed[day])>=MIN_NEUSTADT_STOPS:
+                print(f"::warning::Reduced Neustadt schedule: {served} stop(s) in current window. "
+                      f"Verified {len(confirmed[day])} stops on {day} in the same feed.",flush=True)
+                return
+    fail("NO_CONFIRMED_NEUSTADT_LOCAL_BUS_SERVICE")
+
+def build(archive, *, now=None):
+    now=now or datetime.now(ZoneInfo(TIMEZONE))
+    # Keep the existing 35h lifetime only if the cache actually covers it.
+    # On dense days retry the former 27h window with the same hard limits.
+    for hours in HORIZONS:
+        try:
+            return build_window(archive,now,hours)
+        except RuntimeError as exc:
+            if hours==HORIZONS[-1] or str(exc) not in {
+                "LOCAL_EVENTS_OVER_CAP","LOCAL_PAYLOAD_BYTES_OVER_CAP",
+                "SERVED_STOPS_OVER_CAP","TOO_MANY_ACTIVE_BUS_TRIPS",
+                "INCOMPLETE_SERVICE_CALENDAR",
+            }:
+                raise
+            print(f"BUS_H3_SHORTER_WINDOW {exc}",flush=True)
+
+def build_window(archive,now,hours):
+    until=(now.astimezone(timezone.utc)+timedelta(hours=hours)).astimezone(now.tzinfo)
+    dates=[now.date()+timedelta(days=i) for i in range((until.date()-now.date()).days+1)]
     with zipfile.ZipFile(archive) as z:
         names=set(z.namelist())
         needed={"stops.txt","routes.txt","trips.txt","stop_times.txt"}
@@ -116,6 +159,9 @@ def build(archive):
                     "lat":lat,"lon":lon,"platform":(row.get("platform_code") or "")[:60] or None}
             if len(stops)>MAX_INITIAL_STOPS:fail("TOO_MANY_SPATIALLY_SELECTED_STOPS")
         if not stops:fail("NO_STOPS_IN_KELHEIM_OR_REGENSBURG_AREA")
+        neustadt_stops={sid for sid,s in stops.items()
+                        if distance(*CENTERS[NEUSTADT],s["lat"],s["lon"])<=6}
+        neustadt_trips=defaultdict(set)
         city_seeds=sum(distance(49.0134,12.1016,s['lat'],s['lon'])<=6 for s in stops.values())
         if city_seeds<40:fail("NO_CONFIRMED_REGENSBURG_STOP_SEEDS")
         print("SELECTED_LOCAL_STOP_SEEDS",len(stops),flush=True)
@@ -128,6 +174,7 @@ def build(archive):
                 routes[rid]=(row.get("route_short_name") or row.get("route_long_name") or rid)[:85]
         if not routes:fail("NO_BUS_ROUTES_IN_FEED")
         calendar=service_calendar(z,dates)
+        if not all(calendar.values()):fail("INCOMPLETE_SERVICE_CALENDAR")
         trips={}
         for row in rows(z,"trips.txt"):
             rid=row.get("route_id","")
@@ -150,15 +197,22 @@ def build(archive):
             processed+=1
             sid=row.get("stop_id","")
             if sid not in stops:continue
-            trip=trips.get(row.get("trip_id",""))
-            if not trip:continue
+            tid=row.get("trip_id","")
+            trip=trips.get(tid)
+            if not trip and sid not in neustadt_stops:continue
             secs=parse_secs(row.get("departure_time") or row.get("arrival_time"))
             if secs is None:continue
+            # Keep only local stop references for validation, including days
+            # outside the cache. Never mix those days into the departure list.
+            if tid and sid in neustadt_stops and row.get("pickup_type")!="1":
+                neustadt_trips[tid].add(sid)
+                if len(neustadt_trips)>MAX_EVENTS:fail("NEUSTADT_TRIP_CHECK_OVER_CAP")
+            if not trip:continue
             route_id,valid_days,headsign=trip
             line=routes[route_id]
             for day in valid_days:
                 occurrence=datetime(day.year,day.month,day.day,tzinfo=now.tzinfo)+timedelta(seconds=secs)
-                if not (now-timedelta(minutes=10)<=occurrence<=now+timedelta(hours=27)):continue
+                if not (now-timedelta(minutes=10)<=occurrence<=until):continue
                 key=(sid,day,row.get("trip_id",""),secs)
                 if key in seen:continue
                 seen.add(key)
@@ -191,12 +245,13 @@ def build(archive):
         coverage={}
         for city,(lat,lon) in CENTERS.items():
             coverage[city]=sum(distance(lat,lon,s[2],s[3])<=6 for s in result_stops)
-        if coverage["Neustadt an der Donau"]<3:fail("NO_CONFIRMED_NEUSTADT_LOCAL_BUS_SERVICE")
         for city,(lat,lon,radius) in CITY_CENTERS.items():
             coverage[city]=sum(distance(lat,lon,s[2],s[3])<=radius for s in result_stops)
         if coverage["Regensburg"]<40:fail("NO_CONFIRMED_REGENSBURG_LOCAL_BUS_SERVICE")
+        check_neustadt(z,dates[0],coverage[NEUSTADT],neustadt_trips,routes)
         stats={"feed":"official_gtfs_de_nv_free","stops":len(result_stops),
                "stop_day_rows":len(result_dep),"events":count,"date_start":str(dates[0]),
+               "horizon_hours":hours,"expires_at":until.isoformat(),
                "payload_mib":round(bytes_used/1048576,2),
                "area_coverage_6km":coverage,"times_source":"scheduled_not_realtime"}
         print("BUS_H3_SOURCE_VERIFIED "+json.dumps(stats,ensure_ascii=False),flush=True)
@@ -241,8 +296,9 @@ def import_data(stops,departures,stats):
                 after=cur.fetchone()[0]
                 if after>=POST_DB_CAP:fail("DEDICATED_DB_POST_IMPORT_CAP_ROLLBACK")
                 cur.execute("""update transit_next.bus_meta
-                    set active_slot=%s,loaded_at=now(),expires_at=now()+interval '35 hours',
-                        stops=%s,departures=%s where id=1""",(inactive,len(stops),stats["events"]))
+                    set active_slot=%s,loaded_at=now(),expires_at=%s,
+                        stops=%s,departures=%s where id=1""",
+                        (inactive,datetime.fromisoformat(stats["expires_at"]),len(stops),stats["events"]))
                 if cur.rowcount!=1:fail("BUS_META_POINTER_FLIP_FAILED")
                 cur.execute("""update transit_next.feed_registry set integration_state='enabled',
                     last_checked_at=now(),note='Scheduled GTFS.de bus subset; original rural areas plus Regensburg and Scharmassing; no realtime'

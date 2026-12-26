@@ -7,6 +7,31 @@ from dedicated_gtfs_import import verify_target
 
 TARGET="gnqtngtuzbxohgwgvmpb"
 SOURCES=("rail","sofia","bus","de_regional_bus")
+SOURCE_JOBS={
+    "bus":"Germany Rural Bus H3",
+    "de_regional_bus":"Germany regional GTFS bus pilot",
+    "sofia":"Sofia and German regional rail compact cache",
+    "rail":"Sofia and German regional rail compact cache",
+}
+
+def check_timetable(source, row):
+    """Keep failures visible and identify the importer that owns this cache."""
+    if not row:
+        reason="missing metadata"
+    elif row[5] is None:
+        reason="missing expiry"
+    elif not row[3] or not row[4]:
+        reason="empty"
+    elif row[5]<=0:
+        reason=f"expired {abs(float(row[5])):.1f}h ago"
+    else:
+        hours=float(row[5])
+        print(f"{source}: {row[3]} stops, {row[4]} events, valid {hours:.1f}h")
+        if hours<=12:
+            print("::warning::"+source+" timetable expires within 12 hours")
+        return True
+    print(f"::error::{source} timetable {reason}. Check {SOURCE_JOBS[source]}.")
+    return False
 
 def main():
     parser=argparse.ArgumentParser()
@@ -49,22 +74,15 @@ def main():
                 print("::warning::Transit DB is approaching protected refresh cap")
             for source in SOURCES:
                 cur.execute("select active_slot,loaded_at,expires_at,stops,departures,extract(epoch from (expires_at-now()))/3600 from transit_next."+source+"_meta where id=1")
-                row=cur.fetchone()
-                if not row or row[5] is None or row[5]<=0 or not row[3] or not row[4]:
-                    print("::error::"+source+" timetable expired or empty")
+                if not check_timetable(source,cur.fetchone()):
                     fail=True
-                else:
-                    hours=float(row[5])
-                    print(f"{source}: {row[3]} stops, {row[4]} events, valid {hours:.1f}h")
-                    if hours<=12:
-                        print("::warning::"+source+" timetable expires within 12 hours")
             cur.execute("select selected_until-(now() at time zone 'Europe/Berlin')::date from transit_data.feeds where feed_source='de-national' and active")
             row=cur.fetchone()
             if not row or row[0] is None or row[0]<0:
                 print("::error::German national timetable expired or missing")
                 fail=True
             elif row[0]<=2:
-                print("::warning::German national timetable expires within 2 days")
+                print(f"::warning::German national timetable expires in {row[0]} calendar day(s) (Europe/Berlin)")
             if fail:
                 raise SystemExit(1)
 
