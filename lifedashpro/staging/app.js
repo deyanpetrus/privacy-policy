@@ -92,6 +92,16 @@ async function init(){
   if(!window.supabase?.createClient){showAuthShell(true);authMsg('Secure login did not load. Please refresh this page.','error');return}
   // Show a real state immediately. No network operation can trap users on a splash screen.
   showAuthShell(false);
+  // Opened from an e-mail link (confirm account / new password): this is a new sign-in, not an expired session.
+  // A session that is already stored keeps its own idle limit.
+  const linkQuery=new URLSearchParams(location.search),linkHash=new URLSearchParams(location.hash.slice(1));
+  const linkOpened=linkQuery.has('code')||linkHash.has('access_token');
+  const linkFailed=linkQuery.has('error_code')||linkHash.has('error_code')||linkQuery.has('error')||linkHash.has('error');
+  if(linkOpened){
+    let stored=false;
+    try{stored=Object.keys(localStorage).some(k=>/^sb-.*-auth-token$/.test(k))}catch(_){stored=true}
+    if(!stored)webLoginPending=true;
+  }
   try{
     state.client=window.supabase.createClient(cfg.supabaseUrl,key,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true,flowType:'pkce'}});
     // Install the callback BEFORE session recovery, so sign-in still works if recovery times out.
@@ -120,6 +130,11 @@ async function init(){
     state.session=data.session;state.user=data.session?.user||null;
     if(state.session&&!webValid(state.user?.id)){await webExpire();return}
     if(state.session)await enterApp();
+    else if(linkOpened||linkFailed){
+      webLoginPending=false;
+      history.replaceState({},'',location.pathname);
+      authMsg('This e-mail link has expired or was opened in another browser. New account: just sign in. New password: request the link again here.','error');
+    }
   }catch(e){showAuthShell(false);authMsg('Secure login is temporarily unavailable: '+e.message,'error')}
 }
 function showAuthShell(needsKey){$('#appView').classList.add('hidden');$('#authView').classList.remove('hidden');$('#keySetup').classList.toggle('hidden',!needsKey);$('#authCard').classList.toggle('hidden',needsKey)}
@@ -519,7 +534,7 @@ $('#forgotBtn').onclick=async()=>{
  window.LifeDashCaptchaV137?.reset?.('signin');
  authMsg(error?error.message:'Password reset email sent.',error?'error':'good');
 };
-$('#updatePasswordBtn').onclick=async()=>{const p=$('#newPassword').value;if(p.length<8)return $('#passwordMessage').textContent='Use at least 8 characters.';const {error}=await state.client.auth.updateUser({password:p});if(error){$('#passwordMessage').textContent=error.message;$('#passwordMessage').classList.remove('hidden');return}$('#passwordDialog').close();msg('Password updated.','good')};
+$('#updatePasswordBtn').onclick=async()=>{const p=$('#newPassword').value;if(p.length<8){$('#passwordMessage').textContent='Use at least 8 characters.';$('#passwordMessage').classList.remove('hidden');return}const {error}=await state.client.auth.updateUser({password:p});if(error){$('#passwordMessage').textContent=error.message;$('#passwordMessage').classList.remove('hidden');return}$('#passwordDialog').close();msg('Password updated.','good')};
 $('#refreshBtn').onclick=refreshAll;$('#quickAddBtn').onclick=()=>openEditor(state.page==='finance'?'finance':state.page==='tasks'?'tasks':'notes');$('#editorSave').onclick=saveEditor;$('#editorDelete').onclick=deleteEditor;
 $$('[data-page]').forEach(b=>b.onclick=()=>setPage(b.dataset.page));
 // V1.7 radio adapter: strictly scoped to the existing Android radio_favorites kind.
