@@ -85,6 +85,7 @@ FIXED_TYPES = RAIL_TYPES | {0, 1, 5, 7, 11, 12} | set(range(400, 500)) | set(ran
 MODE_OF = {0: "tram", 1: "metro", 2: "train", 3: "bus", 4: "ferry", 5: "tram", 6: "other", 7: "other", 11: "bus", 12: "train"}
 BYTES_PER_DEP = 70     # measured-ish: jsonb item in a compressed TOAST array + row overhead
 BYTES_PER_STOP = 250
+BYTES_PER_ARR = 60       # one item per trip and day in balkan_arrivals_v1
 
 
 def route_mode(rt: int) -> str:
@@ -251,8 +252,10 @@ def build(feed: dict, path: Path, dates: list[date]):
             seq = int(r.get("stop_sequence") or 0)
         except ValueError:
             seq = 0
-        paths.setdefault(tid, []).append((seq, r["stop_id"], secs, r.get("pickup_type") == "1"))
+        arr = gtfs_secs(r.get("arrival_time") or "")
+        paths.setdefault(tid, []).append((seq, r["stop_id"], secs, r.get("pickup_type") == "1", secs if arr is None else arr))
     boards: dict[tuple[str, date], list] = {}
+    ends: list[tuple[str, str, int, str]] = []       # LDP_NEXT_FIX102: last station of each trip
     lines: dict[str, set] = {}
     modes: dict[str, str] = {}
     for tid, pts in paths.items():
@@ -261,7 +264,7 @@ def build(feed: dict, path: Path, dates: list[date]):
         line, mode = routes[route_id]
         if not head and pts:
             head = stops_raw.get(station(pts[-1][1]), ("",))[0]
-        for seq, sid, secs, no_pickup in pts[:-1]:          # the last stop has no departure
+        for seq, sid, secs, no_pickup, _ in pts[:-1]:          # the last stop has no departure
             if no_pickup:
                 continue
             st = station(sid)
@@ -273,6 +276,8 @@ def build(feed: dict, path: Path, dates: list[date]):
                 boards.setdefault((st, d), []).append(item)
             lines.setdefault(st, set()).add(line)
             modes.setdefault(st, mode)
+        if len(pts) > 1:
+            ends.append((station(pts[-1][1]), tid[:100], pts[-1][4], service_id))
     stops = []
     for st, ls in lines.items():
         name, lat, lon, _, _ = stops_raw.get(st, ("", 0, 0, "", ""))
@@ -282,8 +287,25 @@ def build(feed: dict, path: Path, dates: list[date]):
     keep = {s[0] for s in stops}
     deps = [(st, d, sorted(items, key=lambda x: x["departureSecs"])) for (st, d), items in boards.items() if st[:160] in keep]
     n = sum(len(x[2]) for x in deps)
-    print(f"   stations {len(stops):,}, departures {n:,} over {len(dates)} days", flush=True)
-    return stops, deps, n
+    # Arrivals at the last station go to their own table, so departure boards never show them as departures.
+    # A platform without any departure is not a stored stop: use the stored stop with the same name instead.
+    by_name: dict[str, list] = {}
+    for s in stops:
+        by_name.setdefault(s[1], []).append(s)
+    arrive: dict[tuple[str, date], list] = {}
+    for st, tid, secs, service_id in ends:
+        key = st[:160]
+        if key not in keep:
+            name, lat, lon, _, _ = stops_raw.get(st, ("", 0, 0, "", ""))
+            near = [s for s in by_name.get(name, []) if abs(s[2] - lat) < 0.01 and abs(s[3] - lon) < 0.015]
+            if not near:
+                continue
+            key = near[0][0]
+        for d in act[service_id]:
+            arrive.setdefault((key, d), []).append({"tripId": tid, "arrivalSecs": secs})
+    arrs = [(st, d, sorted(items, key=lambda x: x["arrivalSecs"])) for (st, d), items in arrive.items()]
+    print(f"   stations {len(stops):,}, departures {n:,} over {len(dates)} days, last-station arrivals {sum(len(x[2]) for x in arrs):,}", flush=True)
+    return stops, deps, n, arrs
 
 
 def main() -> int:
@@ -312,11 +334,11 @@ def main() -> int:
         print(f"== {f['id']} ({f['name']})", flush=True)
         try:
             zp = download(f, work)
-            stops, deps, n = build(f, zp, dates)
+            stops, deps, n, arrs = build(f, zp, dates)
             if not stops or not n:
                 print("   nothing to import (feed empty for this window) - kept old data", flush=True)
                 continue
-            est = n * BYTES_PER_DEP + len(stops) * BYTES_PER_STOP
+            est = n * BYTES_PER_DEP + len(stops) * BYTES_PER_STOP + sum(len(x[2]) for x in arrs) * BYTES_PER_ARR
             h = hashlib.sha256(zp.read_bytes()).hexdigest()
             with psycopg.connect(url) as conn:
                 cur = conn.cursor()
@@ -347,6 +369,11 @@ def main() -> int:
                 with cur.copy("copy transit_next.balkan_departures_v1 (feed_id,stop_id,service_date,payload) from stdin") as cp:
                     for sid, d, items in deps:
                         cp.write_row((f["id"], sid, d, json.dumps(items, ensure_ascii=False, separators=(",", ":"))))
+                cur.execute("select to_regclass('transit_next.balkan_arrivals_v1') is not null")
+                if cur.fetchone()[0]:           # removed together with the old stops (foreign key, on delete cascade)
+                    with cur.copy("copy transit_next.balkan_arrivals_v1 (feed_id,stop_id,service_date,payload) from stdin") as cp:
+                        for sid, d, items in arrs:
+                            cp.write_row((f["id"], sid, d, json.dumps(items, ensure_ascii=False, separators=(",", ":"))))
                 conn.commit()
             ok += 1
             print(f"   DONE {f['id']}: {len(stops):,} stations, {n:,} departures, valid {dates[0]}..{dates[-1]}", flush=True)
