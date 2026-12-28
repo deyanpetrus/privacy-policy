@@ -101,5 +101,5 @@ jobs:
         run: |
           echo "## NEXT Transit compact Sofia/rail" >> "$GITHUB_STEP_SUMMARY"
           echo "Run mode: ${{ steps.mode.outputs.mode }}; isolated project only." >> "$GITHUB_STEP_SUMMARY"
-          echo "Import is transactional per feed, A/B slot atomic, capped at 390 MiB database." >> "$GITHUB_STEP_SUMMARY"
+          echo "Each feed uses a transaction and an atomic A/B slot switch. The freshness check logs the database size and the importer's limit." >> "$GITHUB_STEP_SUMMARY"
           echo "Existing de-national GTFS and original LifeDashPro project are untouched." >> "$GITHUB_STEP_SUMMARY"

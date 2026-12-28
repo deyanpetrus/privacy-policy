@@ -8,7 +8,8 @@ from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 import next_rural_bus_h3_refresh as bus
-from next_fix07_health import check_timetable
+from next_compact_slot_refresh import MAX_DB_BYTES
+from next_fix07_health import check_capacity, check_timetable
 
 SATURDAY = datetime(2026, 12, 26, 9, tzinfo=ZoneInfo("Europe/Berlin"))
 
@@ -69,6 +70,22 @@ class BusRefreshTest(unittest.TestCase):
             self.assertEqual(datetime.fromisoformat(stats["expires_at"]), SATURDAY + timedelta(hours=27))
         with patch.object(bus, "MAX_PAYLOAD_BYTES", 1), self.assertRaisesRegex(RuntimeError, "OVER_CAP"):
             bus.build(feed(), now=SATURDAY)
+
+    def test_capacity_guard_uses_the_importer_limit_before_rounding(self):
+        mib = 1024 * 1024
+        cases = (
+            (390 * mib - 1, True, False),
+            (390 * mib, True, True),
+            (round(390.97 * mib), True, True),
+            (MAX_DB_BYTES - 1, True, True),
+            (MAX_DB_BYTES, False, False),
+            (MAX_DB_BYTES + 1, False, False),
+        )
+        for size, accepted, warning in cases:
+            with self.subTest(size=size), redirect_stdout(io.StringIO()) as log:
+                self.assertEqual(check_capacity(size), accepted)
+                self.assertEqual("::warning::" in log.getvalue(), warning)
+                self.assertEqual("::error::" in log.getvalue(), not accepted)
 
     def test_guard_does_not_silence_stale_or_empty_sources(self):
         with redirect_stdout(io.StringIO()) as log:

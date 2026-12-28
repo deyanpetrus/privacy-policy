@@ -4,7 +4,10 @@ import os
 import sys
 import psycopg
 from dedicated_gtfs_import import verify_target
+from next_compact_slot_refresh import MAX_DB_BYTES
 
+MIB = 1024 * 1024
+WARN_DB_BYTES = 390 * MIB
 TARGET="gnqtngtuzbxohgwgvmpb"
 SOURCES=("rail","sofia","bus","de_regional_bus")
 SOURCE_JOBS={
@@ -13,6 +16,21 @@ SOURCE_JOBS={
     "sofia":"Sofia and German regional rail compact cache",
     "rail":"Sofia and German regional rail compact cache",
 }
+
+def check_capacity(size_bytes):
+    """Share the importer's hard limit. Each import still reserves its own payload."""
+    used = size_bytes / MIB
+    limit = MAX_DB_BYTES / MIB
+    print(f"DEDICATED_DB_MIB {used:.2f}")
+    print(f"REFRESH_CAP_MIB {limit:g}")
+    if size_bytes >= MAX_DB_BYTES:
+        print(f"::error::Transit DB at or above the {limit:g} MiB refresh cap ({used:.2f} MiB)")
+        return False
+    if size_bytes >= WARN_DB_BYTES:
+        print(f"::warning::Transit DB uses {used:.2f} of {limit:g} MiB. "
+              "Large imports may need more space.")
+    return True
+
 
 def check_timetable(source, row):
     """Keep failures visible and identify the importer that owns this cache."""
@@ -64,14 +82,7 @@ def main():
                 return
             cur.execute("set default_transaction_read_only=on")
             cur.execute("select pg_database_size(current_database())")
-            size=cur.fetchone()[0]/1048576
-            print(f"DEDICATED_DB_MIB {size:.2f}")
-            fail=False
-            if size>=390:
-                print("::error::Transit DB exceeds protected refresh cap")
-                fail=True
-            elif size>=365:
-                print("::warning::Transit DB is approaching protected refresh cap")
+            fail = not check_capacity(cur.fetchone()[0])
             for source in SOURCES:
                 cur.execute("select active_slot,loaded_at,expires_at,stops,departures,extract(epoch from (expires_at-now()))/3600 from transit_next."+source+"_meta where id=1")
                 if not check_timetable(source,cur.fetchone()):
