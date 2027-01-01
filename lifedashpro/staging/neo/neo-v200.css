@@ -182,3 +182,4 @@ html[data-ld-theme] body.neo .dialog :is(input:not([type=checkbox]),select,texta
 }
 @media(prefers-reduced-motion:reduce){.neo *,.neo *::before{animation:none!important;transition:none!important}}
 @media(max-width:380px){.neo-word{font-size:17px}.neo-logo{width:28px;height:28px}.neo-top{gap:5px;padding:0 9px}.neo-round{width:35px;height:35px}}
+html[data-ld-theme] body.neo :is(.auth-shell,.boot,.dialog,.auth-shell *,.boot *,.dialog *){font-family:'Inter Neo',Inter,system-ui,sans-serif!important}
