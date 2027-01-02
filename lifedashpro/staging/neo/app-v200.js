@@ -790,8 +790,7 @@ window.LifeDashMobilityBridge=Object.freeze({
   for(const key of ['services','fuelHistory'])
    if(data[key]!==undefined&&(!Array.isArray(data[key])||data[key].length>300))throw Error('Too many history items.');
   data.createdAt=found?.createdAt||patch.createdAt||new Date().toISOString();
-  data.updatedAt=new Date().toISOString();
-  await upsertRecord('vehicles',data);
+  await upsertRecord('vehicles',stampVehicle(found,data,new Date().toISOString()));
   return (state.data.vehicles||[]).find(x=>String(x.id)===id);
  },
  saveJourney:async draft=>{
@@ -911,6 +910,55 @@ window.LifeDashChildContextV128=Object.freeze({
    }).catch(error=>console.warn('Desktop record sync',error));
  }
 
+});
+// Vehicle photos: the same private storage, file names, limits and record fields as the Android app.
+const PHOTO_BUCKET='lifedash-attachments';
+const photoReady=()=>{if(!state.user||!state.session||!state.syncReady||!state.client)throw Error('sync')};
+const photoOwn=path=>typeof path==='string'&&path.startsWith(state.user.id+'/vehicles/')&&!path.includes('..')&&!/[?#\\]/.test(path);
+const vehicleById=id=>(state.data.vehicles||[]).find(x=>String(x.id)===String(id));
+async function dropPhotoFile(p){
+ if(!p?.storagePath||!photoOwn(p.storagePath))return;
+ try{await state.client.storage.from(PHOTO_BUCKET).remove([p.storagePath]);await state.client.from('attachment_metadata').delete().eq('id',p.id).eq('user_id',state.user.id)}catch(_){}
+}
+// The phone joins two copies of a vehicle field by field, by these marks. Without them it would put its old value back.
+function stampVehicle(old,next,now){
+ const LISTS=['services','fuelHistory'],META=new Set([...LISTS,'updatedAt','fieldAt','removedEntries','currentKm','kmSetAt','lastService','id','_sync','createdAt']);
+ const same=(a,b)=>JSON.stringify(a??null)===JSON.stringify(b??null);
+ const v={...next,fieldAt:{...(old?.fieldAt||{})},removedEntries:{...(old?.removedEntries||{})},updatedAt:now};
+ for(const k of new Set([...Object.keys(old||{}),...Object.keys(next)]))if(!META.has(k)&&!same(old?.[k],next[k]))v.fieldAt[k]=now;
+ for(const list of LISTS){
+  if(!Array.isArray(next[list])&&!Array.isArray(old?.[list]))continue;
+  const was=new Map((old?.[list]||[]).map(x=>[x.id,x])),has=new Set((next[list]||[]).map(x=>x.id));
+  v[list]=(next[list]||[]).map(x=>same(was.get(x.id),x)?x:{...x,updatedAt:now});
+  for(const id of was.keys())if(id&&!has.has(id))v.removedEntries[id]=now;
+ }
+ if(old&&!same(old.currentKm,next.currentKm))v.kmSetAt=now;
+ return v;
+}
+window.LDPNeoVehiclePhotos=Object.freeze({
+ read:async id=>{
+  photoReady();const path=vehicleById(id)?.photo?.storagePath;if(!photoOwn(path))throw Error('photo');
+  const {data,error}=await state.client.storage.from(PHOTO_BUCKET).download(path);if(error||!(data instanceof Blob))throw Error('photo');return data;
+ },
+ save:async(id,blob)=>{
+  photoReady();const found=vehicleById(id);if(!found)throw Error('sync');
+  if(!(blob instanceof Blob)||!blob.size||blob.size>10485760)throw Error('image');
+  const safe=s=>String(s).replace(/[^a-zA-Z0-9._-]/g,'_'),uid=state.user.id,now=new Date().toISOString();
+  const aid='att-'+Date.now()+'-'+Math.random().toString(36).slice(2,7),path=uid+'/vehicles/'+safe(id)+'/'+aid+'.jpg',c=state.client;
+  const photo={id:aid,name:'vehicle.jpg',uri:'',type:'image',mimeType:'image/jpeg',size:blob.size,createdAt:now,module:'vehicles',recordId:String(id),storagePath:path,uploadPending:false};
+  const r=await c.rpc('reserve_attachment_upload',{p_storage_path:path,p_size_bytes:blob.size});if(r.error)throw r.error;if(r.data!==true)throw Error('quota');
+  try{
+   const u=await c.storage.from(PHOTO_BUCKET).upload(path,blob,{contentType:'image/jpeg',upsert:true});if(u.error)throw u.error;
+   const m=await c.from('attachment_metadata').upsert({id:aid,user_id:uid,module:'vehicles',record_id:String(id),storage_path:path,file_name:'vehicle.jpg',mime_type:'image/jpeg',size_bytes:blob.size,updated_at:now},{onConflict:'id'});if(m.error)throw m.error;
+   await upsertRecord('vehicles',stampVehicle(found,{...found,photo},now));
+  }catch(e){await dropPhotoFile(photo);throw e}
+  finally{try{await c.rpc('release_attachment_reservation',{p_storage_path:path})}catch(_){}}
+  await dropPhotoFile(found.photo);
+ },
+ remove:async id=>{
+  photoReady();const found=vehicleById(id);if(!found?.photo)return;const next={...found};delete next.photo;
+  await upsertRecord('vehicles',stampVehicle(found,next,new Date().toISOString()));await dropPhotoFile(found.photo);
+ }
 });
 // Web 2.0: same read-only snapshot, plus family records and the phone's own location/alert choices.
 window.LifeDashNeoBridge=Object.freeze({
