@@ -33,7 +33,7 @@
     if(!desktopParentAvailable()&&(!window.supabase||typeof window.supabase.createClient!=='function')){
       explain('Secure login library is unavailable. Please retry.');return;
     }
-    var s=document.createElement('script');s.src='./neo/app-v200.js?v=2.0.0-11e4740e';s.async=true;
+    var s=document.createElement('script');s.src='./neo/app-v200.js?v=2.0.0-f134d4cf';s.async=true;
     s.onerror=function(){explain('The application file could not be loaded. Please retry.');};
     document.body.appendChild(s);
   }

@@ -122,29 +122,13 @@ function vehicleCheck(){
 function notices(){
  const now=isoDay(new Date()),soon=plus(30),out=[];
  for(const e of events())if(e.day<=now&&e.day>=plus(-60))out.push({page:e.page,title:e.title,day:e.day,note:e.day<now?t('overdue'):[t('dueToday'),e.time].filter(Boolean).join(' · '),late:e.day<now});
- for(const f of B().data('finance_transactions'))if(f.isPaid===false&&f.type==='expense'){const d=day(f.dueDate||f.date);if(d&&d<=plus(3))out.push({page:'finance',title:f.description||f.category||t('finance'),day:d,note:t('unpaid')+' · '+money(Number(f.amount)||0,f.currency||'EUR'),late:d<now})}
+ for(const u of window.LDPNeoFinance.unpaid(plus(3))){const f=u.row.raw;out.push({page:'finance',title:f.description||f.category||t('finance'),day:u.date,note:t('unpaid')+' · '+money(Number(f.amount)||0,f.currency||'EUR'),late:u.date<now})}
  for(const d of B().data('documents')){const x=day(d.expiresAt||d.expiryDate||d.expirationDate||d.validUntil);if(x&&x<=soon)out.push({page:'documents',title:d.name||d.title||t('dDocuments'),day:x,note:t('expires'),late:x<now})}
  out.push(...vehicleCheck().items.map(x=>({...x,note:x.day?x.note+' · '+t('expires').toLowerCase():x.note})));
  return out.sort((a,b)=>(b.day||'9').localeCompare(a.day||'9')).slice(0,40);
 }
 const money=(v,c)=>{try{return new Intl.NumberFormat(T.num(),{style:'currency',currency:c||'EUR'}).format(v)}catch(_){return v.toFixed(2)+' '+c}};
-/* Running balance, month by month, with the same repeat rules as the Finance page. */
-function balance(){
- const M=window.LifeDashMonthlyMathV120,raw=B().data('finance_transactions');if(!M||!raw.length)return null;
- const votes={};for(const r of raw){const c=String(r.currency||'EUR').toUpperCase();votes[c]=(votes[c]||0)+1}
- const base=String(prefs().financeBaseCurrency||'').toUpperCase(),cur=votes[base]?base:Object.keys(votes).sort((a,b)=>votes[b]-votes[a])[0];
- const rows=M.normalize(raw.map(r=>{const c=String(r.currency||'EUR').toUpperCase();
-  return c!==cur&&String(r.baseCurrencyAtEntry||'').toUpperCase()===cur&&num(r.baseAmountAtEntry)!==null?{...r,currency:cur,amount:r.baseAmountAtEntry}:r}));
- const mine=rows.filter(r=>r.currency===cur&&r.paid);if(!mine.length)return null;
- const today=isoDay(new Date()),first=mine.map(r=>r.date).sort()[0];if(first>today)return null;
- const moves=[];let [y,m]=first.split('-').map(Number);
- for(let g=0;g<600;g++){const k=y+'-'+pad(m);if(k>today.slice(0,7))break;
-  for(const x of M.ledger(rows,k,cur))if(x.paid&&x.date<=today)moves.push([x.date,x.type==='income'?x.amount:-x.amount]);if(++m>12){m=1;y++}}
- const at=d=>moves.reduce((s,x)=>x[0]<=d?s+x[1]:s,0)/100,past=plus(-30);
- const line=[];for(let i=13;i>=0;i--)line.push(at(plus(-i*5)));
- const last=past,has=first<=last,now=at(today),old=has?at(last):null;
- return{cur,now,first,line,change:has&&Math.abs(old)>=1?(now-old)/Math.abs(old)*100:null};
-}
+const balance=()=>{const f=window.LDPNeoFinance.summary();return f.count?f:null};
 
 /* ---------- small building blocks ---------- */
 function card(cls,icon,title,page,tone){
@@ -281,9 +265,10 @@ function todayCard(){
 function financeCard(){
  const s=card('neo-fin','currency-circle-dollar',t('finance'),'finance','green'),f=balance();
  if(!f)return add(s,E('p','neo-empty1',t('noFinance')));
- const box=E('div'),c=f.change;add(box,E('p','',t('totalBalance')),E('strong','',money(f.now,f.cur)));
+ const box=E('div'),c=f.change;add(box,E('p','',t('totalBalance')),E('strong','',money(f.total,f.base)));
  if(c!==null&&Math.abs(c)<1000)box.append(add(E('small'),E('b',c<0?'down':'up',(c>=0?'+':'−')+Math.abs(c).toLocaleString(T.num(),{maximumFractionDigits:1,minimumFractionDigits:1})+'%'),' ',t('vsLast')));
- s.title=t('balanceHint',{m:fmt({month:'long',year:'numeric'},new Date(f.first+'T12:00:00'))});
+ const m=add(E('small','neo-finmonth'),E('span','',cap(fmt({month:'short'},new Date()))+': '),E('b','up','+'+money(f.month.income,f.base)),' ',E('b','down','−'+money(f.month.expense,f.base)));m.title=t('wholeMonth');box.append(m);
+ if(f.first)s.title=t('balanceHint',{m:fmt({month:'long',year:'numeric'},new Date(f.first+'T12:00:00'))});
  return add(s,add(E('div','neo-finbody'),box,spark(f.line)));
 }
 function tile(cls,icon,title,page,tone,a,b,art){const s=card('neo-tile '+cls,icon,title,page,tone);return add(s,add(E('div','neo-tt'),E('p','',a),E('small','',b)),add(E('div','neo-pic'),svg(A.ART[art])))}
@@ -296,6 +281,8 @@ function dashboard(host){
   tile('t-family','users-three',t('family'),'family','pink',t('membersN',{n:B().data('family_members').length}),open?t('tasksOpen',{n:open}):t('tasksDone'),'family'),
   tile('t-cars','car',t('vehicles'),'vehicles','blue',t('vehiclesN',{n:cars.length}),!cars.length?'':vc.items.length?t('vehDue',{n:vc.items.length}):vc.dated?t('vehOk'):t('vehNoDates'),'car'),
   tile('t-route','map-trifold',t('routePlanner'),'journey','violet',t('routeSub1'),t('routeSub2'),'route'));
+ const mine=cars.find(v=>window.LDPNeoGarage.hasPhoto(v)&&window.LDPNeoGarage.garage(v))||cars.find(v=>window.LDPNeoGarage.garage(v))||cars.find(v=>window.LDPNeoGarage.hasPhoto(v));
+ if(mine)low.querySelector('.t-cars .neo-pic').replaceChildren(window.LDPNeoGarage.picture(mine));
  host.replaceChildren(hero(),top,low);fillWeather(host);
 }
 
@@ -353,6 +340,7 @@ new MutationObserver(soon).observe(content,{childList:true});
 new MutationObserver(()=>{if(app.classList.contains('hidden')&&owner){owner='';cache.clear();radio.list=[];openBell(false)}soon()}).observe(app,{attributes:true,attributeFilter:['class']});
 for(const x of ['#syncLabel','#refreshBtn'])new MutationObserver(()=>queueMicrotask(status)).observe($(x),{childList:true});
 setInterval(()=>{if(ready()&&!document.hidden){const h=$('#neoDashboard');if(h)fillWeather(h)}},9e5);
-window.LDPNeo=Object.freeze({E,svg,ico,add,btn,go,t,fmt,cap,day,clock,num,isDone,isoDay,plus,okPoint,place,placeName,weather,hazards,limits,cached,drop,far,ago,events,ready,B});
+document.addEventListener('neo:rates',()=>{const h=$('#neoDashboard .neo-fin');if(h)h.replaceWith(financeCard())});
+window.LDPNeo=Object.freeze({money,spark,E,svg,ico,add,btn,go,t,fmt,cap,day,clock,num,isDone,isoDay,plus,okPoint,place,placeName,weather,hazards,limits,cached,drop,far,ago,events,ready,B});
 words();paint();
 })();

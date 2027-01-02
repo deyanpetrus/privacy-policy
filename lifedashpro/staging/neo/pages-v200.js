@@ -87,7 +87,7 @@ async function hazards(host){
  const sec=(icon,tone,title,sub,data,fill)=>{const s=panel(icon,title,tone);s.append(E('p','neo-sub',sub));if(data===null)s.append(E('p','neo-empty1',t('srcFail')));else if(!fill(s))s.append(add(E('p','neo-okline'),ico('shield-check-fill'),t('none')));return s};
  const q=sec('pulse','violet',t('quakes'),t('quakesSub',{m:L0.mag,km:L0.qkm}),h.quakes,s=>{h.quakes.slice(0,12).forEach(x=>s.append(row('pulse','M '+x.mag.toFixed(1)+' · '+x.title,time(x.at),x.km+' km')));return h.quakes.length});
  const f=sec('flame','amber',t('fires'),t('firesSub',{km:L0.fkm}),h.fires,s=>{h.fires.slice(0,12).forEach(x=>s.append(row('flame',x.km+' km',[x.at?time(x.at):'',x.sat].filter(Boolean).join(' · '))));if(h.fires.length)s.append(E('p','neo-sub',t('firesNote')));return h.fires.length});
- const w=sec('wind','blue',t('storms'),t('stormsSub'),h.storm,s=>{if(h.storm.thunder)s.append(row('warning',t('wStorm')));if(h.storm.gust!==null)s.append(row('wind',t('gust',{n:h.storm.gust})));return h.storm.on||h.storm.gust!==null});
+ const w=sec('wind','blue',t('storms'),t('stormsSub'),h.storm,s=>{if(h.storm.thunder){const r=row('warning',t('wStorm'));r.classList.add('warn');s.append(r)};if(h.storm.gust!==null){const r=row('wind',t('gust',{n:h.storm.gust}));if(h.storm.gust>=75)r.classList.add('warn');s.append(r)}return h.storm.on||h.storm.gust!==null});
  const ok=!h.count;
  host.replaceChildren(add(E('div','neo-bar'),add(E('span','neo-shield '+(h.count?'warn':h.failed?'wait':'ok')),ico(h.count?'warning':'shield-check-fill')),add(E('div'),E('strong','',ok?t(h.failed===3?'srcFail':'noHazards'):t('hazardsFound',{n:h.count})),E('small','',[h.failed?t('partial'):ok?t('allClear'):'',N.placeName(p)].filter(Boolean).join(' · '))),E('span','neo-grow'),again),
   add(E('div','neo-three'),q,f,w),box);
@@ -97,7 +97,19 @@ async function hazards(host){
   for(const x of (h.fires||[]).slice(0,400))L.circleMarker([x.lat,x.lon],{radius:5,color:'#fff',weight:1,fillColor:'#ff6a2c',fillOpacity:.9}).addTo(m).bindTooltip(tip(t('fires'),x.at?time(x.at):''));
  }).catch(()=>{if(box.isConnected)box.replaceChildren(E('p','neo-empty',t('srcFail')))});
 }
-const MAP={neoFamily:family,neoAir:air,neoHazards:hazards};
+/* Finance: the month card at the top of the existing Finance page */
+function budget(host){
+ const f=window.LDPNeoFinance.summary(),M=v=>N.money(v,f.base),line=(k,v,cls)=>add(E('div','neo-bl'),E('span','',t(k)),E('b',cls||'',v));
+ if(!f.count&&!f.notesLeftOut){host.replaceChildren(E('p','neo-empty1',t('noFinance')));return}
+ const s=panel('currency-circle-dollar',t('budget')+' · '+fmt({month:'long',year:'numeric'},new Date()),'green');s.classList.add('neo-budget');
+ const col=(k,v,cls)=>add(E('div',cls),E('span','',t(k)),E('strong','',v));
+ add(s,add(E('div','neo-budgetmain'),E('p','',t('wholeMonth')),add(E('div','neo-budget3'),col('balance',M(f.month.balance),'big'),col('income','+'+M(f.month.income),'up'),col('expenses','−'+M(f.month.expense),'down'))),
+  add(E('div','neo-budgetrows'),line('untilToday','+'+M(f.soFar.income)+' / −'+M(f.soFar.expense)),line('thisYear',M(f.year.balance),f.year.balance<0?'down':'up'),line('totalBalance',M(f.total),f.total<0?'down':'up'),f.saved?line('afterGoals',M(f.total-f.saved)):null,f.month.unpaid?line('unpaidSum',M(f.month.unpaid),'warn'):null));
+ if(f.notesLeftOut)s.append(E('p','neo-sub',t('notesOff',{n:f.notesLeftOut})));if(f.unconverted)s.append(E('p','neo-sub',t('noRate',{n:f.unconverted})));
+ host.replaceChildren(s);
+}
+document.addEventListener('neo:rates',()=>{const h=document.getElementById('financeMonthCardV120');if(h)budget(h)});
+const MAP={financeMonthCardV120:budget,neoFamily:family,neoAir:air,neoHazards:hazards};
 function look(){if(mapHost&&!mapHost.isConnected)killMap();if(!N.ready())return;for(const [id,fn] of Object.entries(MAP)){const h=document.getElementById(id);if(h&&!h.dataset.on){h.dataset.on='1';fn(h)}}}
 new MutationObserver(look).observe(content,{childList:true});look();
 })();
