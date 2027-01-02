@@ -109,7 +109,25 @@ function budget(host){
  host.replaceChildren(s);
 }
 document.addEventListener('neo:rates',()=>{const h=document.getElementById('financeMonthCardV120');if(h)budget(h)});
-const MAP={financeMonthCardV120:budget,neoFamily:family,neoAir:air,neoHazards:hazards};
+/* Today and the next 5 days, same list as on the phone */
+function days(host){
+ const D=window.LDPNeoDays,now=D.today(),rows=D.line().filter(x=>x.date>=now&&x.date<=D.plus(5)),by=new Map();
+ for(const x of rows)by.set(x.date,[...(by.get(x.date)||[]),x]);if(!by.has(now))by.set(now,[]);
+ const bar=E('div','neo-bar'),more=(label,fn)=>{const x=btn('secondary',fn);x.textContent='＋ '+label;return x};
+ add(bar,E('span','neo-grow'),more(t('newNote'),()=>B().open('notes')),more(t('newTask'),()=>B().open('tasks')));
+ const grid=E('div','neo-days');
+ for(const [d,list] of [...by].sort((a,b)=>a[0].localeCompare(b[0]))){
+  const when=new Date(d+'T12:00:00'),s=panel('calendar-blank',(d===now?t('todayWord')+' · ':'')+fmt({weekday:'long',day:'numeric',month:'long'},when),d===now?'pink':'violet');
+  if(!list.length)s.append(E('p','neo-empty1',t('eventsNone0')));
+  for(const x of list){const cash=x.source==='finance'&&Number.isFinite(x.amount),v=cash?(x.cashFlow==='income'?'+':'−')+N.money(Math.abs(x.amount),x.currency||'EUR'):x.time||'';
+   const r=row(x.icon||'📅',x.title||'—',[cash?x.time:'',x.paymentStatus&&x.paymentStatus!=='paid'?t('unpaid'):''].filter(Boolean).join(' · '),v,()=>D.open(x));if(cash)r.lastChild.classList.add(x.cashFlow==='income'?'up':'down');s.append(r)}
+  grid.append(s)}
+ host.replaceChildren(bar,grid);
+}
+document.addEventListener('neo:agenda',()=>{const h=document.getElementById('neoDays');if(h&&N.ready())days(h)});
+document.addEventListener('neo:data',()=>{for(const [id,fn] of [['neoFamily',family],['financeMonthCardV120',budget]]){const h=document.getElementById(id);if(h&&N.ready())fn(h)}});
+window.LDPNeoPages=Object.freeze({leaflet,panel,row,tip,needCity});
+const MAP={neoDays:days,financeMonthCardV120:budget,neoFamily:family,neoAir:air,neoHazards:hazards};
 function look(){if(mapHost&&!mapHost.isConnected)killMap();if(!N.ready())return;for(const [id,fn] of Object.entries(MAP)){const h=document.getElementById(id);if(h&&!h.dataset.on){h.dataset.on='1';fn(h)}}}
 new MutationObserver(look).observe(content,{childList:true});look();
 })();

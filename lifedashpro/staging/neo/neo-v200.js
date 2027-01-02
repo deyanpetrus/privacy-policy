@@ -119,13 +119,18 @@ function vehicleCheck(){
  }
  return{items:out,dated};
 }
+/* Three groups, like the notification centre on the phone: what waits, today, and the next 10 days. */
 function notices(){
- const now=isoDay(new Date()),soon=plus(30),out=[];
- for(const e of events())if(e.day<=now&&e.day>=plus(-60))out.push({page:e.page,title:e.title,day:e.day,note:e.day<now?t('overdue'):[t('dueToday'),e.time].filter(Boolean).join(' · '),late:e.day<now});
- for(const u of window.LDPNeoFinance.unpaid(plus(3))){const f=u.row.raw;out.push({page:'finance',title:f.description||f.category||t('finance'),day:u.date,note:t('unpaid')+' · '+money(Number(f.amount)||0,f.currency||'EUR'),late:u.date<now})}
- for(const d of B().data('documents')){const x=day(d.expiresAt||d.expiryDate||d.expirationDate||d.validUntil);if(x&&x<=soon)out.push({page:'documents',title:d.name||d.title||t('dDocuments'),day:x,note:t('expires'),late:x<now})}
- out.push(...vehicleCheck().items.map(x=>({...x,note:x.day?x.note+' · '+t('expires').toLowerCase():x.note})));
- return out.sort((a,b)=>(b.day||'9').localeCompare(a.day||'9')).slice(0,40);
+ const D=window.LDPNeoDays,now=isoDay(new Date()),soon=plus(30),wait=[],have=new Set();
+ const cash=x=>x.source==='finance'&&Number.isFinite(x.amount)?(x.cashFlow==='income'?'+':'−')+money(Math.abs(x.amount),x.currency||'EUR'):'';
+ const item=(x,note,late)=>({page:D.pageOf(x),title:x.title,day:x.date,note,late,src:x});
+ for(const e of events())if(e.day<now&&e.day>=plus(-60))wait.push({page:e.page,title:e.title,day:e.day,note:t('overdue'),late:true,open:{id:e.id}});
+ for(const u of window.LDPNeoFinance.unpaid(now)){const f=u.row.raw;if(u.date<now)wait.push({page:'finance',title:f.description||f.category||t('finance'),day:u.date,note:t('unpaid')+' · '+money(Number(f.amount)||0,f.currency||'EUR'),late:true,open:{id:f.id}})}
+ for(const d of B().data('documents')){const x=day(d.expiresAt||d.expiryDate||d.expirationDate||d.validUntil);if(x&&x<=soon)wait.push({page:'documents',title:d.name||d.title||t('dDocuments'),day:x,note:t('expires'),late:x<now})}
+ wait.push(...vehicleCheck().items.map(x=>({...x,note:x.day?x.note+' · '+t('expires').toLowerCase():x.note})));
+ wait.sort((a,b)=>(b.day||'9').localeCompare(a.day||'9'));
+ const rows=D.line().filter(x=>x.date>=now).map(x=>item(x,[x.time,x.paymentStatus&&x.paymentStatus!=='paid'?t('unpaid'):'',cash(x)].filter(Boolean).join(' · '),false));
+ return{wait:wait.slice(0,30),today:rows.filter(x=>x.day===now),next:rows.filter(x=>x.day>now).slice(0,40)};
 }
 const money=(v,c)=>{try{return new Intl.NumberFormat(T.num(),{style:'currency',currency:c||'EUR'}).format(v)}catch(_){return v.toFixed(2)+' '+c}};
 const balance=()=>{const f=window.LDPNeoFinance.summary();return f.count?f:null};
@@ -257,9 +262,9 @@ function hazardCard(){
 function todayCard(){
  const s=card('neo-today','calendar-blank',t('today5'),'today','pink');s.head.querySelector('.neo-arrow').remove();
  const c=btn('neo-mini',()=>go('calendar'),t('dCalendar'));c.append(ico('calendar-dots'));s.head.append(c);
- const now=isoDay(new Date()),all=events().filter(e=>e.day>=now&&e.day<=plus(5)),td=all.filter(e=>e.day===now),rows=td.length?td:all;
- s.append(E('p','neo-accent',td.length?t('eventsToday',{n:td.length}):all.length?t('eventsNext',{n:all.length}):t('eventsNone')));
- const u=E('ul','neo-evs');for(const e of rows.slice(0,2))u.append(add(E('li'),E('span','',e.title),E('time','',e.day===now?e.time:fmt({day:'numeric',month:'short'},new Date(e.day+'T12:00:00')))));
+ const D=window.LDPNeoDays,now=D.today(),all=D.line().filter(e=>e.date>=now&&e.date<=D.plus(5)),td=all.filter(e=>e.date===now),rows=[...td,...all.filter(e=>e.date>now)];
+ s.append(E('p','neo-accent',td.length?t('eventsToday',{n:td.length})+(all.length>td.length?' · '+t('moreNext',{n:all.length-td.length}):''):all.length?t('eventsNext',{n:all.length}):t('eventsNone')));
+ const u=E('ul','neo-evs');for(const e of rows.slice(0,2)){const b=btn('neo-evb',x=>{x.stopPropagation();D.open(e)});add(b,E('span','',e.title),E('time','',e.date===now?e.time||t('todayWord'):fmt({day:'numeric',month:'short'},new Date(e.date+'T12:00:00'))));u.append(add(E('li'),b))}
  return add(s,u);
 }
 function financeCard(){
@@ -290,16 +295,20 @@ function dashboard(host){
 const dot=$('.neo-reddot'),live=$('#neoLive'),panel=$('#neoBellPanel'),bell=$('#neoBell');
 const SEEN='lifedash_web_neo_seen_';let sig='',sizedFor='';
 const seenKey=n=>n.page+'|'+n.title+'|'+n.day;
+const ICO={notes:'note',tasks:'check-square',finance:'credit-card',documents:'file-text',vehicles:'car',family:'users-three',journey:'map-trifold',calendar:'calendar-blank'};
+const need=g=>[...g.wait,...g.today];
 function drawBell(){
- if(!ready())return;const list=notices();let seen=[];try{seen=JSON.parse(localStorage.getItem(SEEN+owner)||'[]')}catch(_){}
- dot.hidden=!list.some(n=>!seen.includes(seenKey(n)));
+ if(!ready())return;const g=notices();let seen=[];try{seen=JSON.parse(localStorage.getItem(SEEN+owner)||'[]')}catch(_){}
+ const fresh=need(g).filter(n=>!seen.includes(seenKey(n))).length;dot.hidden=!fresh;dot.textContent=fresh>9?'9+':fresh||'';
  const box=$('#neoBellList');box.replaceChildren();
- if(!list.length)box.append(E('p','neo-empty1',t('noNotifications')));
- for(const n of list){const b=btn('neo-note'+(n.late?' late':''),()=>{openBell(false);go(n.page)});
-  add(b,ico({notes:'note',tasks:'check-square',finance:'credit-card',documents:'file-text',vehicles:'car',family:'users-three'}[n.page]||'clock'),add(E('span'),E('strong','',n.title),E('small','',n.note+(n.day?' · '+fmt({day:'numeric',month:'short'},new Date(n.day+'T12:00:00')):''))));box.append(b)}
+ const part=(title,list,none)=>{if(!list.length&&!none)return;box.append(E('h4','',title+(list.length?' · '+list.length:'')));if(!list.length)box.append(E('p','neo-empty1',none));
+  for(const n of list){const b=btn('neo-note'+(n.late?' late':''),()=>{openBell(false);if(n.src)window.LDPNeoDays.open(n.src);else{go(n.page);const m={notes:'notes',tasks:'tasks',finance:'finance'}[n.page];if(m&&n.open)setTimeout(()=>B().open(m,n.open.id),60)}});
+   add(b,ico(ICO[n.page]||'clock'),add(E('span'),E('strong','',n.title),E('small','',[n.note,n.day&&n.day!==isoDay(new Date())?fmt({weekday:'long',day:'numeric',month:'short'},new Date(n.day+'T12:00:00')):''].filter(Boolean).join(' · '))));box.append(b)}};
+ if(!need(g).length&&!g.next.length){box.append(E('p','neo-empty1',t('noNotifications')));return}
+ part(t('waiting'),g.wait);part(t('todayWord'),g.today,t('eventsNone0'));part(t('next10'),g.next);
 }
 function openBell(on){panel.hidden=!on;bell.setAttribute('aria-expanded',String(on));
- if(on){drawBell();try{localStorage.setItem(SEEN+owner,JSON.stringify(notices().map(seenKey)))}catch(_){}dot.hidden=true}}
+ if(on){drawBell();try{localStorage.setItem(SEEN+owner,JSON.stringify(need(notices()).map(seenKey)))}catch(_){}dot.hidden=true}}
 bell.addEventListener('click',()=>openBell(panel.hidden));
 document.addEventListener('pointerdown',e=>{if(!panel.hidden&&!e.target.closest('#neoBellPanel,#neoBell'))openBell(false)});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!panel.hidden){openBell(false);bell.focus()}});
@@ -330,7 +339,7 @@ function paint(){
  if(lang!==T.code()){lang=T.code();document.documentElement.lang=T.tag();sig=''}words();
  const page=B().page();app.dataset.page=page;$('#neoPagehead').hidden=page==='dashboard';
  if(page!==lastPage){lastPage=page;scrollTo(0,0);openBell(false);const b=$('#nav [data-page="'+page+'"]');if(b){dock(b.closest('.neo-dockpage').dataset.dock);if(innerWidth<700)b.scrollIntoView({inline:'center',block:'nearest'})}}
- const own={family:'family',air:'air',hazards:'hazards'}[page],title=$('#pageTitle');if(own&&title.textContent!==t(own))title.textContent=t(own);
+ const own={family:'family',air:'air',hazards:'hazards',explore:'exTitle'}[page],title=$('#pageTitle');if(own&&title.textContent!==t(own))title.textContent=t(own);
  if(page==='world')homeCity();
  drawBell();const host=$('#neoDashboard',content);
  if(host&&!host.childElementCount)dashboard(host);
@@ -340,6 +349,8 @@ new MutationObserver(soon).observe(content,{childList:true});
 new MutationObserver(()=>{if(app.classList.contains('hidden')&&owner){owner='';cache.clear();radio.list=[];openBell(false)}soon()}).observe(app,{attributes:true,attributeFilter:['class']});
 for(const x of ['#syncLabel','#refreshBtn'])new MutationObserver(()=>queueMicrotask(status)).observe($(x),{childList:true});
 setInterval(()=>{if(ready()&&!document.hidden){const h=$('#neoDashboard');if(h)fillWeather(h)}},9e5);
+document.addEventListener('neo:agenda',()=>{if(!ready())return;drawBell();const h=$('#neoDashboard .neo-today');if(h)h.replaceWith(todayCard())});
+document.addEventListener('neo:data',()=>{const h=$('#neoDashboard',content);if(h){h.replaceChildren();dashboard(h)}drawBell()});
 document.addEventListener('neo:rates',()=>{const h=$('#neoDashboard .neo-fin');if(h)h.replaceWith(financeCard())});
 window.LDPNeo=Object.freeze({money,spark,E,svg,ico,add,btn,go,t,fmt,cap,day,clock,num,isDone,isoDay,plus,okPoint,place,placeName,weather,hazards,limits,cached,drop,far,ago,events,ready,B});
 words();paint();

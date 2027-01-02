@@ -33,7 +33,7 @@ for(const kind of ['pointerdown','keydown','wheel','touchstart'])window.addEvent
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)webCheck()});
 window.addEventListener('focus',webCheck);
 window.setInterval(webCheck,60000);
-const KINDS=['notes','finance_transactions','finance_goals','family_tasks','documents','vehicles','journey_plans_beta','manual_reminders','travel','radio_favorites','family_members','family_events','family_moments','app_preferences'];
+const KINDS=['notes','finance_transactions','finance_goals','family_tasks','documents','vehicles','journey_plans_beta','manual_reminders','travel','radio_favorites','family_members','family_events','family_moments','app_preferences','warranties','family_dates','route_planner_saved'];
 const OS_CHILD=Boolean(document.documentElement.classList.contains('ldp-os-embedded')&&window.parent!==window);
 function desktopChildContext(){
  if(!OS_CHILD)return null;
@@ -140,7 +140,7 @@ async function init(){
 function showAuthShell(needsKey){$('#appView').classList.add('hidden');$('#authView').classList.remove('hidden');$('#keySetup').classList.toggle('hidden',!needsKey);$('#authCard').classList.toggle('hidden',needsKey)}
 async function enterApp(){
   if(!state.user||!webValid(state.user.id)){await webExpire();return}
-  state.data={};state.profile=null;state.syncReady=false;
+  state.data={};state.profile=null;state.syncReady=false;state.mark='';state.redraw=false;
   $('#authView').classList.add('hidden');$('#appView').classList.remove('hidden');
   await loadProfile();await refreshAll();render();
 }
@@ -152,9 +152,12 @@ async function loadProfile(){
   const initial=(state.profile?.name||state.user.email||'U').trim().charAt(0).toUpperCase()||'U';$('#avatar').textContent=initial;
 }
 async function loadKind(kind){
-  const {data,error}=await state.client.from('user_data').select('item_id,payload,updated_at,deleted_at,revision').eq('user_id',state.user.id).eq('kind',kind).order('updated_at',{ascending:false}).limit(1000);
-  if(error)throw error;
-  return (data||[]).filter(x=>!x.deleted_at).map(x=>({...x.payload,id:String(x.payload?.id||x.item_id),_sync:{updated_at:x.updated_at,revision:x.revision}}));
+  const uid=state.user.id,data=[];
+  for(let from=0;;from+=1000){ // every record, not only the first 1000
+   const r=await state.client.from('user_data').select('item_id,payload,updated_at,deleted_at,revision').eq('user_id',uid).eq('kind',kind).is('deleted_at',null).order('updated_at',{ascending:false}).order('item_id',{ascending:true}).range(from,from+999);
+   if(r.error)throw r.error;data.push(...(r.data||[]));if((r.data||[]).length<1000)break;
+  }
+  return data.filter(x=>!x.deleted_at).map(x=>({...x.payload,id:String(x.payload?.id||x.item_id),_sync:{updated_at:x.updated_at,revision:x.revision}}));
 }
 async function refreshAll(){
   if(OS_CHILD){
@@ -205,7 +208,7 @@ async function tombstoneRecord(kind,id){
 }
 function updateCounts(){const d=state.data;$('#navNotes').textContent=(d.notes||[]).length;$('#navTasks').textContent=(d.family_tasks||[]).filter(x=>!x.done).length;$('#navDocs').textContent=(d.documents||[]).length;$('#navVehicles').textContent=(d.vehicles||[]).length;$('#navJourneys').textContent=(d.journey_plans_beta||[]).length}
 function setPage(page){state.page=page;location.hash=page;$$('[data-page]').forEach(b=>b.classList.toggle('active',b.dataset.page===page));$('#pageTitle').textContent=TITLES[page]||'LifeDashPro';$('#quickAddBtn').classList.toggle('hidden',!['notes','finance','tasks','dashboard'].includes(page));render()}
-function render(){if(!state.session)return;const c=$('#content');if(!state.syncReady){c.innerHTML='<section class="card span-12"><h3>Checking secure sync…</h3><p>Could not verify all cloud records yet. No records have been changed. Use Refresh (↻) when your connection is available.</p></section>';$('#quickAddBtn').disabled=true;return;}$('#quickAddBtn').disabled=false;const fn={dashboard:()=>'<section id="neoDashboard" class="neo-dash" aria-label="Dashboard"></section>',family:()=>'<section id="neoFamily" class="neo-page"></section>',air:()=>'<section id="neoAir" class="neo-page"></section>',hazards:()=>'<section id="neoHazards" class="neo-page"></section>',today:renderToday,calendar:()=>'<section id="personalCalendar" class="personal-calendar" aria-label="Personal Organizer Calendar"></section>',notes:renderNotes,tasks:renderTasks,documents:()=>'<section id="documentsProPage" class="documents-pro-page" aria-label="Documents Pro"></section>',finance:renderFinance,explore:()=>'<section id="exploreAroundPage" class="explore-around-page" aria-label="Explore and Around Me"></section>',vehicles:()=>'<section id="vehicleManagerV111" class="mobility-v111" aria-label="Vehicle Manager"></section>',journey:()=>'<section id="journeyManagerV111" class="mobility-v111" aria-label="Journey Manager"></section>',backup:()=>'<section id="backupRestoreV112" class="backup-v112" aria-label="Backup and Restore"></section>',profile:renderProfile,radio:()=>'<section id="worldRadioPage" class="radio-page-shell" aria-label="World Radio"></section>',world:()=>'<section id="worldLivePage" class="world-live-page" aria-label="World Live"></section>',news:()=>'<section id="newsRssV116" class="news-rss-v116" aria-label="Country news and RSS reader"></section>'}[state.page]||renderDashboard;c.innerHTML=fn();wirePageRows()}
+function render(){if(!state.session)return;const c=$('#content');if(!state.syncReady){c.innerHTML='<section class="card span-12"><h3>Checking secure sync…</h3><p>Could not verify all cloud records yet. No records have been changed. Use Refresh (↻) when your connection is available.</p></section>';$('#quickAddBtn').disabled=true;return;}$('#quickAddBtn').disabled=false;const fn={dashboard:()=>'<section id="neoDashboard" class="neo-dash" aria-label="Dashboard"></section>',family:()=>'<section id="neoFamily" class="neo-page"></section>',air:()=>'<section id="neoAir" class="neo-page"></section>',hazards:()=>'<section id="neoHazards" class="neo-page"></section>',today:()=>'<section id="neoDays" class="neo-page"></section>',calendar:()=>'<section id="personalCalendar" class="personal-calendar" aria-label="Personal Organizer Calendar"></section>',notes:renderNotes,tasks:renderTasks,documents:()=>'<section id="documentsProPage" class="documents-pro-page" aria-label="Documents Pro"></section>',finance:renderFinance,explore:()=>'<section id="neoExplore" class="neo-page"></section>',vehicles:()=>'<section id="vehicleManagerV111" class="mobility-v111" aria-label="Vehicle Manager"></section>',journey:()=>'<section id="neoRoute" class="neo-page"></section><section id="journeyManagerV111" class="mobility-v111" aria-label="Journey Manager" hidden></section>',backup:()=>'<section id="backupRestoreV112" class="backup-v112" aria-label="Backup and Restore"></section>',profile:renderProfile,radio:()=>'<section id="worldRadioPage" class="radio-page-shell" aria-label="World Radio"></section>',world:()=>'<section id="worldLivePage" class="world-live-page" aria-label="World Live"></section>',news:()=>'<section id="newsRssV116" class="news-rss-v116" aria-label="Country news and RSS reader"></section>'}[state.page]||renderDashboard;c.innerHTML=fn();wirePageRows()}
 function financeStats(){const tx=state.data.finance_transactions||[];let inc=0,exp=0;const currencies=new Set();for(const x of tx){const currency=String(x.currency||x.baseCurrencyAtEntry||'EUR').toUpperCase();currencies.add(currency);const a=Number(x.amount)||0;if(x.type==='income')inc+=a;else exp+=a}return{inc,exp,bal:inc-exp,currency:[...currencies][0]||'EUR',mixed:currencies.size>1}}
 function fmtTotal(stats,key){return stats.mixed?'Multiple currencies':fmtMoney(stats[key],stats.currency)}
 // Dashboard: show posted transactions, not unpaid obligations.
@@ -960,6 +963,41 @@ window.LDPNeoVehiclePhotos=Object.freeze({
   await upsertRecord('vehicles',stampVehicle(found,next,new Date().toISOString()));await dropPhotoFile(found.photo);
  }
 });
+// Web 2.0: what the app's own Transit, Road, Fuel, Borders and Route code needs: signed-in calls to the same server functions,
+// and reading of the public border/fuel tables and the person's own family list. No other table.
+const APP_TABLES=new Set(['border_official_current_v1','fuel_official_current_v1','family_group_members','family_groups','family_shared_items']);
+window.LDPNeoApp=Object.freeze({
+ userId:()=>state.session&&state.user?state.user.id:'',
+ from:table=>{if(!APP_TABLES.has(table)||!state.client||!state.user)throw Error('Not available');return state.client.from(table)},
+ invoke:async(name,body,signal)=>{
+  if(!state.user||!state.client||!/^[a-z0-9-]{3,60}$/.test(name))return{data:null,error:Object.assign(Error('Sign in first'),{context:{status:401}})};
+  try{
+   const ask=async()=>{const {data}=await state.client.auth.getSession(),c=window.LIFEDASH_CONFIG,stop=new AbortController(),k=setTimeout(()=>stop.abort(),20000);
+    signal?.addEventListener?.('abort',()=>stop.abort());
+    try{return await fetch(c.supabaseUrl+'/functions/v1/'+name,{method:'POST',signal:stop.signal,headers:{apikey:c.publishableKey,Authorization:'Bearer '+(data?.session?.access_token||''),'Content-Type':'application/json'},body:JSON.stringify(body||{})})}finally{clearTimeout(k)}};
+   let r=await ask();if(r.status===401){await state.client.auth.refreshSession().catch(()=>{});r=await ask()}
+   if(!r.ok)return{data:null,error:Object.assign(Error('HTTP '+r.status),{context:r})};
+   return{data:await r.json(),error:null};
+  }catch(e){return{data:null,error:Object.assign(Error(String(e?.message||'No connection')),{context:{status:0}})}}
+ }
+});
+// Records changed on the phone: asks only for what is newer than the last answer.
+const stampOf=rows=>rows.map(x=>x.id+':'+x._sync?.revision).sort().join();
+async function followRecords(){
+ if(OS_CHILD||!state.user||!state.session||!state.syncReady||state.loading||document.querySelector('dialog[open]'))return false;
+ const uid=state.user.id,focus=document.activeElement,typing=()=>$('#content')?.contains(focus)&&/^(INPUT|TEXTAREA|SELECT)$/.test(focus?.nodeName||'');
+ if(!state.mark){for(const k of KINDS)for(const x of state.data[k]||[])if(!(Date.parse(state.mark)>=Date.parse(x._sync?.updated_at)))state.mark=x._sync?.updated_at;state.mark||=new Date(Date.now()-6e4).toISOString()}
+ const {data,error}=await state.client.from('user_data').select('kind,updated_at').eq('user_id',uid).gt('updated_at',state.mark).order('updated_at',{ascending:false}).limit(500);
+ if(error||state.user?.id!==uid)return false;
+ const changed=[];
+ for(const kind of new Set((data||[]).map(x=>x.kind))){if(!KINDS.includes(kind))continue;
+  const rows=await loadKind(kind);if(state.user?.id!==uid||document.querySelector('dialog[open]'))return false;
+  if(stampOf(rows)!==stampOf(state.data[kind]||[]))changed.push(kind);state.data[kind]=rows}
+ if(data?.length)state.mark=data[0].updated_at;
+ if(changed.length){state.lastSync=new Date();updateCounts();document.dispatchEvent(new CustomEvent('neo:data',{detail:changed}));state.redraw=true;if(changed.includes('journey_plans_beta'))document.dispatchEvent(new CustomEvent('lifedash:journey-saved'))}
+ if(state.redraw&&!typing()){state.redraw=false;if(['notes','tasks','finance','documents','vehicles','calendar','radio'].includes(state.page)){const y=scrollY;render();scrollTo(0,y)}}
+ return changed.length>0;
+}
 // Web 2.0: same read-only snapshot, plus family records and the phone's own location/alert choices.
 window.LifeDashNeoBridge=Object.freeze({
  ready:()=>Boolean(state.client&&state.session&&state.user&&state.syncReady),
@@ -967,6 +1005,9 @@ window.LifeDashNeoBridge=Object.freeze({
  go:page=>{if(TITLES[page])setPage(page)},
  open:(mode,id)=>openEditor(mode,id),
  refresh:()=>refreshAll(),
+ follow:()=>followRecords(),
+ saveRoute:item=>upsertRecord('route_planner_saved',item),
+ removeRoute:id=>tombstoneRecord('route_planner_saved',id),
  loading:()=>state.loading,
  person:()=>({first:String(state.profile?.first_name||String(state.profile?.name||state.user?.user_metadata?.name||'').split(/\s+/)[0]||'').trim(),
    city:String(state.profile?.city||'').trim(),country:String(state.profile?.country||state.user?.user_metadata?.country||'').trim()}),
