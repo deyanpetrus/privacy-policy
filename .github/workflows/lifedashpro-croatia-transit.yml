@@ -42,8 +42,15 @@ jobs:
             token=$(curl --fail --silent --show-error --max-time 30 -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
               "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=lifedashpro-zet-gtfs" | python -c 'import json,sys; print(json.load(sys.stdin)["value"])') || return 1
             echo "::add-mask::$token"
-            curl --fail --silent --show-error --retry 1 --connect-timeout 30 --max-time 300 -H "Authorization: Bearer $token" \
-              https://djbxhyhqefylyqqlifan.supabase.co/functions/v1/transit-zet-gtfs-fetch-next -o "$1"
+            # x-region keeps the function in Frankfurt; without it Supabase runs it near GitHub, and zet.hr is silent there too.
+            local try
+            for try in 1 2 3 4; do
+              if curl --fail-with-body --silent --show-error --connect-timeout 30 --max-time 240 -H "Authorization: Bearer $token" -H "x-region: eu-central-1" \
+                https://djbxhyhqefylyqqlifan.supabase.co/functions/v1/transit-zet-gtfs-fetch-next -o "$1"; then return 0; fi
+              head -c 400 "$1" 2>/dev/null || true; echo
+              [ "$try" = 4 ] || sleep 20
+            done
+            return 1
           }
           fetch_feed() {
             if [ "$1" = zet ] && fetch_zet_via_server "$3"; then return 0; fi
